@@ -25,11 +25,104 @@ function winCheck(s){let a=slots(s,0).length,b=slots(s,1).length;if(!a||!b){s.wi
 function open(s,i){s.phase='window';s.priority=i;s.passes=0;}
 function push(s,e){e.id=++s.uid;s.stack.push(e);open(s,1-e.i);}
 function resume(s){if(s.phase==='over')return;s.choice=null;if(s.stack.length){open(s,s.turn);return;}if(s.endRequested){finishTurn(s);return;}s.phase='main';s.priority=s.turn;}
-function startTurn(s){s.turnNo++;s.upkeepPaid=false;s.swapped=false;s.endRequested=false;s.stack=[];s.choice=null;for(let p of s.p)for(let h of p.h)if(h){h.buff=0;h.nerf=0;h.stopped=false;h.afreetHit=false;}for(let h of hs(s,s.turn))if(h){h.tap=false;for(let g of gear(h))g.tap=false;}log(s,`${who(s.turn)} — turn ${s.turnNo}.`);let p=s.p[s.turn];if(p.deck.length){p.hand.push(p.deck.pop());log(s,`${who(s.turn)} draws a card.`);upkeep(s);}else{let js=slots(s,s.turn);if(!js.length){winCheck(s);return;}s.choice={kind:'fatigue',i:s.turn};s.phase='choice';s.priority=s.turn;}}
+
+function startTurn(s) {
+    s.turnNo++;
+    s.fatigue_remaining = 2;
+    s.upkeepPaid=false;
+    s.swapped=false;
+    s.endRequested=false;
+    s.stack=[];
+    s.choice=null;
+    
+    for (let p of s.p) for (let h of p.h) if (h) {
+        h.buff=0;
+        h.nerf=0;
+        h.stopped=false;
+        h.afreetHit=false;
+    } for (let h of hs(s,s.turn)) if (h) {
+        h.tap=false;
+        
+        for (let g of gear(h)) g.tap=false;
+    } log (s,`${who(s.turn)} — turn ${s.turnNo}.`);
+    
+    let p=s.p[s.turn];
+
+    if (p.deck.length) {
+        const draw_count = Math.min(2, p.deck.length);
+
+        for(let n = 0; n < draw_count; n++){
+            p.hand.push(p.deck.pop());
+        }
+
+        log(s, `${who(s.turn)} draws ${draw_count} ${draw_count === 1 ? 'card' : 'cards'}.`);
+        upkeep(s);
+    } else {
+        let js=slots(s,s.turn);
+        
+        if (!js.length) {
+            winCheck(s);
+            return;
+        }
+        
+        s.choice={kind:'fatigue',i:s.turn};
+        s.phase='choice';
+        s.priority=s.turn;
+    }
+}
+
 function upkeep(s){if(s.phase==='over')return;s.choice=null;open(s,1-s.turn);}
 function finishTurn(s){if(s.phase==='over')return;let p=s.p[s.turn],i=s.turn,j=slots(s,i,h=>live(h)&&h.n==='Afreet'&&!h.afreetHit)[0];if(!s.upkeepPaid){s.upkeepPaid=true;if(j!==undefined){s.choice={kind:'upkeep',i,j};s.phase='choice';s.priority=i;return;}}if(p.hand.length>5){s.choice={kind:'handLimit',i:s.turn};s.phase='choice';s.priority=s.turn;return;}s.turn=1-s.turn;startTurn(s);}
 function lose(s,i,j,why,attacker=null,after='resume',prevent=true){let h=get(s,i,j);if(!live(h)){after==='upkeep'?upkeep(s):resume(s);return;}if(prevent&&h.protect){h.protect=false;log(s,`${h.n} prevented the damage.`);after==='upkeep'?upkeep(s):resume(s);return;}s.choice={kind:'life',i,j,why,attacker,after};s.phase='choice';s.priority=i;}
-function completeLoss(s,c,deny=false){s.choice=null;let p=s.p[c.i];(deny?p.grave:p.hand).push(c.card);if(deny)log(s,'Raine denies the life-card draw.');else log(s,`${who(c.i)} receives a life card.`);if(c.koYue){let h=get(s,c.i,c.j);for(let g of gear(h).slice())destroy(s,c.i,c.j,g.id);p.deck.push('Yue');shuffle(s,p.deck);p.h[c.j]=null;log(s,'Yue returns to the deck.');}if(winCheck(s))return;if(c.attacker&&p.hand.includes('Knife')&&live(get(s,c.attacker.i,c.attacker.j))){s.choice={...c,kind:'knife'};s.phase='choice';s.priority=c.i;return;}c.after==='upkeep'?upkeep(s):open(s,1-c.i);}
+
+function completeLoss (s,c,deny=false) {
+    s.choice = null;
+    let p = s.p[c.i];
+    (deny?p.grave:p.hand).push(c.card);
+    if (deny) {
+        log(s,'Raine denies the life-card draw.');
+    } else {
+        log(s,`${who(c.i)} receives a life card.`);
+    }
+    
+    if (c.koYue) {
+        let h=get(s,c.i,c.j);
+        
+        for (let g of gear(h).slice()) destroy(s,c.i,c.j,g.id);
+        
+        p.deck.push('Yue');
+        shuffle(s,p.deck);
+        p.h[c.j]=null;
+        log(s,'Yue returns to the deck.');
+    }
+    
+    if (winCheck(s)) return;
+    
+    if (c.attacker && p.hand.includes('Knife') && live(get(s,c.attacker.i,c.attacker.j))){
+        s.choice={...c,kind:'knife'};
+        s.phase='choice';
+        s.priority=c.i;
+        return;
+    }
+    
+    if (c.why === 'empty deck') {
+        s.fatigue_remaining--;
+
+        if (s.fatigue_remaining > 0) {
+            s.choice = {
+                kind: 'fatigue',
+                i: c.i
+            };
+
+            s.phase = 'choice';
+            s.priority = c.i;
+            return;
+        }
+    }
+
+    c.after === 'upkeep' ? upkeep(s) : open(s, 1 - c.i);
+}
+
 function chooseLife(s,a){let c=s.choice,h=get(s,c.i,c.j);let card=h.lp.splice(a.index,1)[0];if(c.why==='attack'&&c.attacker){let source=get(s,c.attacker.i,c.attacker.j);if(source?.n==='Afreet')source.afreetHit=true;}if(!h.lp.length)h.protect=false;log(s,`${who(c.i)}: ${h.n} loses 1 LP (${h.lp.length} remain) — ${c.why}.`);let r=ready(s,1-c.i,'Raine');let n={...c,card,koYue:h.n==='Yue'&&!h.lp.length};if(r!==undefined){s.choice={...n,kind:'raine',r};s.priority=1-c.i;}else completeLoss(s,n);}
 function spellTargets(s,i,k){let a=s.p[i],b=s.p[1-i],own=slots(s,i),opp=slots(s,1-i),out=[];let add=(j,t,extra={})=>out.push({j,t,...extra});switch(k){case 'Yosele':for(let j of own)if(!get(s,i,j).protect)add(j,i);for(let j of opp)if(!get(s,1-i,j).protect)add(j,1-i);break;case 'Afreet':case 'Vassago':for(let j of own)add(j,i);for(let j of opp)add(j,1-i);break;case 'Joggur':for(let j of own)add(j,i);for(let j of opp)add(j,1-i);break;case 'Chiharu':if([...a.grave,...b.grave].some(isHero))out.push({});break;case 'Drake':for(let t of [i,1-i])for(let j of slots(s,t,h=>!!h))for(let g of get(s,t,j).e)out.push({j,t,g:g.id});break;case 'Raine':for(let x of uniq(a.grave.filter(isWeapon)))for(let y of uniq(a.grave.filter(isWeapon)))if(x!==y||a.grave.filter(c=>c===x).length>=2)out.push({ban:x,take:y});break;case 'Aetrus':{let e=s.stack.at(-1);if(e?.kind==='spell'&&!e.canceled)out.push({event:e.id});break;}case 'Yue':if(s.turn===i&&!has(s,i,'Yue')&&!s.endRequested&&s.phase==='main')for(let j of own)if(get(s,i,j).lp.length===1)add(j,i);break;}return out;}
 function spellLabel(k,t){if(k==='Raine')return `recover ${t.take}, remove ${t.ban}`;if(k==='Aetrus')return 'negate pending spell';if(k==='Chiharu')return 'purge hero cards from graveyards';return '';}
