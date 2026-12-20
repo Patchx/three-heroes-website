@@ -26,3 +26,47 @@ test('Locket heals living hero only; never grants passive DEF',()=>{let s=setup(
 test('Locket discard revives without replacing weapon',()=>{let s=setup();equip(s,0,1,'Sword');lp(s,0,1,0);hand(s,0,'Locket');assert(!T.actions(s).some(a=>a.type==='equip'&&a.k==='Locket'&&a.j===1));act(s,'revive',a=>a.j===1);assert.equal(s.p[0].h[1].lp.length,1);assert.equal(s.p[0].h[1].w.k,'Sword');assert(s.p[0].grave.includes('Locket'));});
 test('Locket revival is available on opponent turn',()=>{let s=setup();lp(s,1,0,0);hand(s,1,'Locket');act(s,'end');act(s,'revive',a=>a.j===0);assert.equal(s.p[1].h[0].lp.length,1);});
 console.log(`${tests.length} regression tests passed.`);
+
+// December balance update: targeted tests for each revised card.
+test('Chiharu banishes a selected non-hero card and draws one', () => {
+    const s = setup([['Drake','Joggur','Raine'],['Aetrus','Yosele','Vassago']]);
+    hand(s, 0, 'Chiharu'); hand(s, 1, 'Sword');
+    s.p[1].hand.splice(s.p[1].hand.indexOf('Sword'), 1); s.p[1].grave.push('Sword');
+    const before = s.p[0].hand.length;
+    act(s, 'spell', a => a.k === 'Chiharu' && a.target.graveOwner === 1 && a.target.card === 'Sword');
+    passes(s);
+    assert(s.p[1].ban.includes('Sword'));
+    assert.equal(s.p[0].hand.length, before);
+});
+test('Vision reveals a life card publicly without moving it', () => {
+    const s = setup(); hand(s, 0, 'Vision');
+    const before = s.p[1].h[0].lp.slice();
+    act(s, 'visionLife', a => a.t === 1 && a.j === 0 && a.index === 1);
+    assert.deepEqual(s.p[1].h[0].lp, before);
+    assert(s.p[0].grave.includes('Vision'));
+    for (const i of [0, 1]) assert.deepEqual(T.view(s, i).p[1].h[0].lp, [null, before[1], null]);
+});
+test('Joggur sacrifices a weapon from hand and bypasses defense', () => {
+    const s = setup([['Drake','Raine','Chiharu'],['Yosele','Aetrus','Vassago']]);
+    hand(s, 0, 'Joggur'); hand(s, 0, 'Sword');
+    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 1 && a.target.j === 0 && a.target.weaponCost === 'Sword');
+    passes(s); assert(s.p[0].grave.includes('Sword')); assert.equal(s.choice.kind, 'life'); payLoss(s);
+    assert.equal(s.p[1].h[0].lp.length, 2);
+});
+test('Joggur sacrifices an equipped weapon', () => {
+    const s = setup([['Drake','Raine','Chiharu'],['Yosele','Aetrus','Vassago']]);
+    equip(s, 0, 0, 'Sword'); hand(s, 0, 'Joggur');
+    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 1 && a.target.j === 0 && a.target.weaponSlot === 0);
+    passes(s); assert.equal(s.p[0].h[0].w, null); assert(s.p[0].grave.includes('Sword')); payLoss(s);
+});
+test('Afreet cannot target 4 DEF and can target 3 DEF', () => {
+    const s = setup([['Drake','Joggur','Raine'],['Yosele','Aetrus','Vassago']]);
+    hand(s, 0, 'Afreet');
+    hand(s, 1, 'Sword'); s.p[1].hand.splice(s.p[1].hand.indexOf('Sword'), 1); s.p[1].h[0].w = {id:++s.uid,k:'Sword',tap:false,hidden:false};
+    assert.equal(T.stats(s.p[1].h[0])[1], 4);
+    assert(!T.actions(s).some(a => a.k === 'Afreet' && a.target?.t === 1 && a.target?.j === 0));
+    s.p[1].h[0].nerf = 1;
+    assert(T.actions(s).some(a => a.k === 'Afreet' && a.target?.t === 1 && a.target?.j === 0));
+    T.audit(s);
+});
+console.log(`${tests.length} total regression tests passed.`);
