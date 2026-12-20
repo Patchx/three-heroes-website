@@ -1,155 +1,976 @@
 /* Three Heroes — independent browser rules engine. All moves validated against legal actions. */
 (function (global) {
-'use strict';
-const C=global.TH_CARDS, ids=Object.keys(C), normals=ids.filter(k=>C[k].type==='hero'&&k!=='Yue');
-const isHero=k=>C[k]?.type==='hero', isWeapon=k=>C[k]?.type==='weapon';
-const uniq=a=>[...new Set(a)], remove=(a,k)=>{let i=a.indexOf(k);if(i<0)throw Error('Missing card '+k);a.splice(i,1);};
-const copy=x=>JSON.parse(JSON.stringify(x));
-function rand(s){s.seed=(Math.imul(s.seed,1664525)+1013904223)>>>0;return s.seed/4294967296;}
-function shuffle(s,a){for(let i=a.length-1;i>0;i--){let j=Math.floor(rand(s)*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
-const defaultDeck=()=>Object.fromEntries(ids.map(k=>[k,k==='Yue'?1:isHero(k)?2:3]));
-function deckError(counts,line){let n=0;for(let k of ids){let q=counts[k]||0;if(!Number.isInteger(q)||q<0||q>(k==='Yue'?1:3))return 'Invalid copy count: '+k;n+=q;}if(n<40||n>45)return 'Deck must contain 40–45 cards (currently '+n+').';if(line.length!==3||uniq(line).length!==3||line.some(k=>!normals.includes(k)||!counts[k]))return 'Choose three different non-Mythic heroes present in the deck.';return '';}
-const hero=(n,lp)=>({n,lp,w:null,e:[],tap:false,protect:false,buff:0,nerf:0,stopped:false,afreetHit:false});
-const live=h=>!!h&&h.lp.length>0, hs=(s,i)=>s.p[i].h, slots=(s,i,pred=live)=>hs(s,i).map((h,j)=>pred(h)?j:-1).filter(j=>j>=0), get=(s,i,j)=>hs(s,i)[j];
-const has=(s,i,k)=>hs(s,i).some(h=>h&&h.n===k), ready=(s,i,k)=>slots(s,i,h=>live(h)&&!h.tap&&h.n===k)[0];
-const gear=h=>h?[...(h.w?[h.w]:[]),...h.e]:[];
-const activeGear=h=>gear(h).filter(g=>!g.hidden);
-const targets=(s,i)=>{let a=slots(s,1-i),y=a.find(j=>get(s,1-i,j).n==='Yosele');return y===undefined?a:[y];};
-function stats(h){if(!h)return [0,0];let {atk:a,def:d,element:e}=C[h.n];for(let g of activeGear(h)){switch(g.k){case 'Sword':a++;d++;break;case 'Axe':a+=2;break;case 'Lance':a++;if(['Air','Water','Ice'].includes(e)){a++;d++;}break;case 'Knife':a++;break;case 'Shield':d+=2;break;case 'Battery':if(['Celestial','Shadow','Lightning'].includes(e)){a++;d++;}break;case 'Core':if(['Fire','Earth'].includes(e))a+=2;break;}}return [Math.max(0,a+h.buff-h.nerf),Math.max(0,d-h.nerf)];}
-function log(s,t){s.log.push({turn:s.turnNo,text:t});if(s.log.length>1000)s.log.shift();}
-const who=i=>i===0?'You':'AI';
-function makeGame({lines=[['Yosele','Chiharu','Afreet'],['Raine','Joggur','Aetrus']],decks=[defaultDeck(),defaultDeck()],first=0,seed=Date.now()}={}){let s={version:1,seed:seed>>>0,uid:0,turn:first,turnNo:0,phase:'main',priority:first,passes:0,stack:[],choice:null,endRequested:false,swapped:false,winner:null,log:[],p:[],initial:decks.map(d=>ids.reduce((n,k)=>n+(d[k]||0),0))};for(let i=0;i<2;i++){let error=deckError(decks[i],lines[i]);if(error)throw Error(error);let deck=ids.flatMap(k=>Array(decks[i][k]||0).fill(k));for(let k of lines[i])remove(deck,k);shuffle(s,deck);s.p.push({deck,hand:[],grave:[],ban:[],h:lines[i].map(k=>hero(k,[deck.pop(),deck.pop(),deck.pop()]))});}startTurn(s);return s;}
-function destroy(s,i,j,id,recycle=false){let h=get(s,i,j);if(!h)return false;let g=gear(h).find(g=>g.id===id);if(!g)return false;if(h.w===g)h.w=null;else h.e.splice(h.e.indexOf(g),1);let p=s.p[i];if(recycle){p.deck.push(g.k);shuffle(s,p.deck);}else p.grave.push(g.k);log(s,`${who(i)}: ${C[g.k].name} ${recycle?'shuffled into deck':'discarded'}.`);return true;}
-function heal(s,i,j){let h=get(s,i,j),p=s.p[i];if(h&&h.lp.length<3&&p.deck.length){h.lp.push(p.deck.pop());log(s,`${who(i)}: ${h.n} restored to ${h.lp.length} LP.`);return true;}return false;}
-function winCheck(s){let a=slots(s,0).length,b=slots(s,1).length;if(!a||!b){s.winner=!a&&!b?'draw':a?0:1;s.phase='over';s.priority=-1;log(s,s.winner==='draw'?'Draw.':`${who(s.winner)} win${s.winner===1?'s':''}!`);return true;}return false;}
-function open(s,i){s.phase='window';s.priority=i;s.passes=0;}
-function push(s,e){e.id=++s.uid;s.stack.push(e);open(s,1-e.i);}
-function resume(s){if(s.phase==='over')return;s.choice=null;if(s.stack.length){open(s,s.turn);return;}if(s.endRequested){finishTurn(s);return;}s.phase='main';s.priority=s.turn;}
-
-function startTurn(s) {
-    s.turnNo++;
-    s.fatigue_remaining = 2;
-    s.upkeepPaid=false;
-    s.swapped=false;
-    s.endRequested=false;
-    s.stack=[];
-    s.choice=null;
-    
-    for (let p of s.p) for (let h of p.h) if (h) {
-        h.buff=0;
-        h.nerf=0;
-        h.stopped=false;
-        h.afreetHit=false;
-    } for (let h of hs(s,s.turn)) if (h) {
-        h.tap=false;
-        
-        for (let g of gear(h)) g.tap=false;
-    } log (s,`${who(s.turn)} — turn ${s.turnNo}.`);
-    
-    let p=s.p[s.turn];
-
-    if (p.deck.length) {
-        const draw_count = Math.min(2, p.deck.length);
-
-        for(let n = 0; n < draw_count; n++){
-            p.hand.push(p.deck.pop());
+    'use strict';
+    const CARD_DATA = global.TH_CARDS, card_ids = Object.keys(CARD_DATA), normals = card_ids.filter(card_key => CARD_DATA[card_key].type === 'hero' && card_key !== 'Yue');
+    const isHero = card_key => CARD_DATA[card_key]?.type === 'hero', isWeapon = card_key => CARD_DATA[card_key]?.type === 'weapon';
+    const uniq = items => [...new Set(items)], remove = (cards, card_key) => {
+        let card_position = cards.indexOf(card_key);
+        if (card_position < 0)
+            throw Error('Missing card ' + card_key);
+        cards.splice(card_position, 1);
+    };
+    const copy = entry => JSON.parse(JSON.stringify(entry));
+    function rand(game_state) {
+        game_state.seed = (Math.imul(game_state.seed, 1664525) + 1013904223) >>> 0;
+        return game_state.seed / 4294967296;
+    }
+    function shuffle(game_state, cards) {
+        for (let shuffle_index = cards.length - 1; shuffle_index > 0; shuffle_index--) {
+            let swap_index = Math.floor(rand(game_state) * (shuffle_index + 1));
+            [cards[shuffle_index], cards[swap_index]] = [cards[swap_index], cards[shuffle_index]];
         }
-
-        log(s, `${who(s.turn)} draws ${draw_count} ${draw_count === 1 ? 'card' : 'cards'}.`);
-        upkeep(s);
-    } else {
-        let js=slots(s,s.turn);
-        
-        if (!js.length) {
-            winCheck(s);
+        return cards;
+    }
+    const defaultDeck = () => Object.fromEntries(card_ids.map(card_key => [card_key, card_key === 'Yue' ? 1 : isHero(card_key) ? 2 : 3]));
+    function deckError(counts, line) {
+        let deck_total = 0;
+        for (let card_key of card_ids) {
+            let copies = counts[card_key] || 0;
+            if (!Number.isInteger(copies) || copies < 0 || copies > (card_key === 'Yue' ? 1 : 3))
+                return 'Invalid copy count: ' + card_key;
+            deck_total += copies;
+        }
+        if (deck_total < 40 || deck_total > 45)
+            return 'Deck must contain 40–45 cards (currently ' + deck_total + ').';
+        if (line.length !== 3 || uniq(line).length !== 3 || line.some(card_key => !normals.includes(card_key) || !counts[card_key]))
+            return 'Choose three different non-Mythic heroes present in the deck.';
+        return '';
+    }
+    const hero = (card_name, lp) => ({
+        n: card_name,
+        lp, w: null, e: [], tap: false, protect: false, buff: 0, nerf: 0, stopped: false, afreetHit: false
+    });
+    const live = hero_card => !!hero_card && hero_card.lp.length > 0, hs = (game_state, player_index) => game_state.p[player_index].h, slots = (game_state, player_index, pred = live) => hs(game_state, player_index).map((hero_card, slot_index) => pred(hero_card) ? slot_index : -1).filter(slot_index => slot_index >= 0), get = (game_state, player_index, slot_index) => hs(game_state, player_index)[slot_index];
+    const has = (game_state, player_index, card_key) => hs(game_state, player_index).some(hero_card => hero_card && hero_card.n === card_key), ready = (game_state, player_index, card_key) => slots(game_state, player_index, hero_card => live(hero_card) && !hero_card.tap && hero_card.n === card_key)[0];
+    const gear = hero_card => hero_card ? [...(hero_card.w ? [hero_card.w] : []), ...hero_card.e] : [];
+    const activeGear = hero_card => gear(hero_card).filter(gear_card => !gear_card.hidden);
+    const targets = (game_state, player_index) => {
+        let entry_list = slots(game_state, 1 - player_index), y = entry_list.find(slot_index => get(game_state, 1 - player_index, slot_index).n === 'Yosele');
+        return y === undefined ? entry_list : [y];
+    };
+    function stats(hero_card) {
+        if (!hero_card)
+            return [0, 0];
+        let { atk: attack_value, def: defense_value, element: element } = CARD_DATA[hero_card.n];
+        for (let gear_card of activeGear(hero_card)) {
+            switch (gear_card.k) {
+                case 'Sword':
+                    attack_value++;
+                    defense_value++;
+                    break;
+                case 'Axe':
+                    attack_value += 2;
+                    break;
+                case 'Lance':
+                    attack_value++;
+                    if (['Air', 'Water', 'Ice'].includes(element)) {
+                        attack_value++;
+                        defense_value++;
+                    }
+                    break;
+                case 'Knife':
+                    attack_value++;
+                    break;
+                case 'Shield':
+                    defense_value += 2;
+                    break;
+                case 'Battery':
+                    if (['Celestial', 'Shadow', 'Lightning'].includes(element)) {
+                        attack_value++;
+                        defense_value++;
+                    }
+                    break;
+                case 'Core':
+                    if (['Fire', 'Earth'].includes(element))
+                        attack_value += 2;
+                    break;
+            }
+        }
+        return [Math.max(0, attack_value + hero_card.buff - hero_card.nerf), Math.max(0, defense_value - hero_card.nerf)];
+    }
+    function log(game_state, t) {
+        game_state.log.push({ turn: game_state.turnNo, text: t });
+        if (game_state.log.length > 1000)
+            game_state.log.shift();
+    }
+    const who = player_index => player_index === 0 ? 'You' : 'AI';
+    function makeGame({ lines = [['Yosele', 'Chiharu', 'Afreet'], ['Raine', 'Joggur', 'Aetrus']], decks = [defaultDeck(), defaultDeck()], first = 0, seed = Date.now() } = {}) {
+        let game_state = {
+            version: 1, seed: seed >>> 0, uid: 0, turn: first, turnNo: 0, phase: 'main', priority: first, passes: 0, stack: [], choice: null, endRequested: false, swapped: false, winner: null, log: [], p: [], initial: decks.map(defense => card_ids.reduce((card_name, card_key) => card_name + (defense[card_key] || 0), 0))
+        };
+        for (let player_index = 0; player_index < 2; player_index++) {
+            let error = deckError(decks[player_index], lines[player_index]);
+            if (error)
+                throw Error(error);
+            let deck = card_ids.flatMap(card_key => Array(decks[player_index][card_key] || 0).fill(card_key));
+            for (let card_key of lines[player_index])
+                remove(deck, card_key);
+            shuffle(game_state, deck);
+            game_state.p.push({
+                deck, hand: [], grave: [], ban: [], h: lines[player_index].map(card_key => hero(card_key, [deck.pop(), deck.pop(), deck.pop()]))
+            });
+        }
+        startTurn(game_state);
+        return game_state;
+    }
+    function destroy(game_state, player_index, slot_index, id, recycle = false) {
+        let hero_card = get(game_state, player_index, slot_index);
+        if (!hero_card)
+            return false;
+        let gear_card = gear(hero_card).find(gear_card => gear_card.id === id);
+        if (!gear_card)
+            return false;
+        if (hero_card.w === gear_card)
+            hero_card.w = null;
+        else
+            hero_card.e.splice(hero_card.e.indexOf(gear_card), 1);
+        let player = game_state.p[player_index];
+        if (recycle) {
+            player.deck.push(gear_card.k);
+            shuffle(game_state, player.deck);
+        }
+        else
+            player.grave.push(gear_card.k);
+        log(game_state, `${who(player_index)}: ${CARD_DATA[gear_card.k].name} ${recycle ? 'shuffled into deck' : 'discarded'}.`);
+        return true;
+    }
+    function heal(game_state, player_index, slot_index) {
+        let hero_card = get(game_state, player_index, slot_index), player = game_state.p[player_index];
+        if (hero_card && hero_card.lp.length < 3 && player.deck.length) {
+            if (hero_card.known) {
+                while (hero_card.known.length < hero_card.lp.length)
+                    hero_card.known.push(false);
+                hero_card.known.push(false);
+            }
+            hero_card.lp.push(player.deck.pop());
+            log(game_state, `${who(player_index)}: ${hero_card.n} restored to ${hero_card.lp.length} LP.`);
+            return true;
+        }
+        return false;
+    }
+    function winCheck(game_state) {
+        let entry_list = slots(game_state, 0).length, opponent = slots(game_state, 1).length;
+        if (!entry_list || !opponent) {
+            game_state.winner = !entry_list && !opponent ? 'draw' : entry_list ? 0 : 1;
+            game_state.phase = 'over';
+            game_state.priority = -1;
+            log(game_state, game_state.winner === 'draw' ? 'Draw.' : `${who(game_state.winner)} win${game_state.winner === 1 ? 's' : ''}!`);
+            return true;
+        }
+        return false;
+    }
+    function open(game_state, player_index) {
+        game_state.phase = 'window';
+        game_state.priority = player_index;
+        game_state.passes = 0;
+    }
+    function push(game_state, e) {
+        e.id = ++game_state.uid;
+        game_state.stack.push(e);
+        open(game_state, 1 - e.i);
+    }
+    function resume(game_state) {
+        if (game_state.phase === 'over')
+            return;
+        game_state.choice = null;
+        if (game_state.stack.length) {
+            open(game_state, game_state.turn);
             return;
         }
-        
-        s.choice={kind:'fatigue',i:s.turn};
-        s.phase='choice';
-        s.priority=s.turn;
+        if (game_state.endRequested) {
+            finishTurn(game_state);
+            return;
+        }
+        game_state.phase = 'main';
+        game_state.priority = game_state.turn;
     }
-}
-
-function upkeep(s){if(s.phase==='over')return;s.choice=null;open(s,1-s.turn);}
-function finishTurn(s){if(s.phase==='over')return;let p=s.p[s.turn],i=s.turn,j=slots(s,i,h=>live(h)&&h.n==='Afreet'&&!h.afreetHit)[0];if(!s.upkeepPaid){s.upkeepPaid=true;if(j!==undefined){s.choice={kind:'upkeep',i,j};s.phase='choice';s.priority=i;return;}}if(p.hand.length>5){s.choice={kind:'handLimit',i:s.turn};s.phase='choice';s.priority=s.turn;return;}s.turn=1-s.turn;startTurn(s);}
-function lose(s,i,j,why,attacker=null,after='resume',prevent=true){let h=get(s,i,j);if(!live(h)){after==='upkeep'?upkeep(s):resume(s);return;}if(prevent&&h.protect){h.protect=false;log(s,`${h.n} prevented the damage.`);after==='upkeep'?upkeep(s):resume(s);return;}s.choice={kind:'life',i,j,why,attacker,after};s.phase='choice';s.priority=i;}
-
-function completeLoss (s,c,deny=false) {
-    s.choice = null;
-    let p = s.p[c.i];
-    (deny?p.grave:p.hand).push(c.card);
-    if (deny) {
-        log(s,'Raine denies the life-card draw.');
-    } else {
-        log(s,`${who(c.i)} receives a life card.`);
+    function startTurn(game_state) {
+        game_state.turnNo++;
+        game_state.fatigue_remaining = 2;
+        game_state.upkeepPaid = false;
+        game_state.swapped = false;
+        game_state.endRequested = false;
+        game_state.stack = [];
+        game_state.choice = null;
+        for (let player of game_state.p)
+            for (let hero_card of player.h)
+                if (hero_card) {
+                    hero_card.buff = 0;
+                    hero_card.nerf = 0;
+                    hero_card.stopped = false;
+                    hero_card.afreetHit = false;
+                }
+        for (let hero_card of hs(game_state, game_state.turn))
+            if (hero_card) {
+                hero_card.tap = false;
+                for (let gear_card of gear(hero_card))
+                    gear_card.tap = false;
+            }
+        log(game_state, `${who(game_state.turn)} — turn ${game_state.turnNo}.`);
+        let player = game_state.p[game_state.turn];
+        if (player.deck.length) {
+            const draw_count = Math.min(2, player.deck.length);
+            for (let card_index = 0; card_index < draw_count; card_index++) {
+                player.hand.push(player.deck.pop());
+            }
+            log(game_state, `${who(game_state.turn)} draws ${draw_count} ${draw_count === 1 ? 'card' : 'cards'}.`);
+            game_state.fatigue_remaining = 2 - draw_count;
+            if (game_state.fatigue_remaining) {
+                game_state.choice = { kind: 'fatigue', i: game_state.turn };
+                game_state.phase = 'choice';
+                game_state.priority = game_state.turn;
+            }
+            else
+                upkeep(game_state);
+        }
+        else {
+            let js = slots(game_state, game_state.turn);
+            if (!js.length) {
+                winCheck(game_state);
+                return;
+            }
+            game_state.choice = { kind: 'fatigue', i: game_state.turn };
+            game_state.phase = 'choice';
+            game_state.priority = game_state.turn;
+        }
     }
-    
-    if (c.koYue) {
-        let h=get(s,c.i,c.j);
-        
-        for (let g of gear(h).slice()) destroy(s,c.i,c.j,g.id);
-        
-        p.deck.push('Yue');
-        shuffle(s,p.deck);
-        p.h[c.j]=null;
-        log(s,'Yue returns to the deck.');
+    function upkeep(game_state) {
+        if (game_state.phase === 'over')
+            return;
+        game_state.choice = null;
+        open(game_state, 1 - game_state.turn);
     }
-    
-    if (winCheck(s)) return;
-    
-    if (c.attacker && p.hand.includes('Knife') && live(get(s,c.attacker.i,c.attacker.j))){
-        s.choice={...c,kind:'knife'};
-        s.phase='choice';
-        s.priority=c.i;
-        return;
+    function finishTurn(game_state) {
+        if (game_state.phase === 'over')
+            return;
+        let player = game_state.p[game_state.turn], player_index = game_state.turn, slot_index = slots(game_state, player_index, hero_card => live(hero_card) && hero_card.n === 'Afreet' && !hero_card.afreetHit)[0];
+        if (!game_state.upkeepPaid) {
+            game_state.upkeepPaid = true;
+            if (slot_index !== undefined) {
+                game_state.choice = { kind: 'upkeep', i: player_index, j: slot_index };
+                game_state.phase = 'choice';
+                game_state.priority = player_index;
+                return;
+            }
+        }
+        if (player.hand.length > 5) {
+            game_state.choice = { kind: 'handLimit', i: game_state.turn };
+            game_state.phase = 'choice';
+            game_state.priority = game_state.turn;
+            return;
+        }
+        game_state.turn = 1 - game_state.turn;
+        startTurn(game_state);
     }
-    
-    if (c.why === 'empty deck') {
-        s.fatigue_remaining--;
-
-        if (s.fatigue_remaining > 0) {
-            s.choice = {
-                kind: 'fatigue',
-                i: c.i
-            };
-
-            s.phase = 'choice';
-            s.priority = c.i;
+    function lose(game_state, player_index, slot_index, why, attacker = null, after = 'resume', prevent = true) {
+        let hero_card = get(game_state, player_index, slot_index);
+        if (!live(hero_card)) {
+            after === 'upkeep' ? upkeep(game_state) : resume(game_state);
+            return;
+        }
+        if (prevent && hero_card.protect) {
+            hero_card.protect = false;
+            log(game_state, `${hero_card.n} prevented the damage.`);
+            after === 'upkeep' ? upkeep(game_state) : resume(game_state);
+            return;
+        }
+        game_state.choice = {
+            kind: 'life',
+            i: player_index,
+            j: slot_index,
+            why, attacker, after
+        };
+        game_state.phase = 'choice';
+        game_state.priority = player_index;
+    }
+    function completeLoss(game_state, c, deny = false) {
+        game_state.choice = null;
+        let player = game_state.p[c.i];
+        (deny ? player.grave : player.hand).push(c.card);
+        if (deny) {
+            log(game_state, 'Raine denies the life-card draw.');
+        }
+        else {
+            log(game_state, `${who(c.i)} receives a life card.`);
+        }
+        if (c.koYue) {
+            let hero_card = get(game_state, c.i, c.j);
+            for (let gear_card of gear(hero_card).slice())
+                destroy(game_state, c.i, c.j, gear_card.id);
+            player.deck.push('Yue');
+            shuffle(game_state, player.deck);
+            player.h[c.j] = null;
+            log(game_state, 'Yue returns to the deck.');
+        }
+        if (winCheck(game_state))
+            return;
+        if (c.attacker && player.hand.includes('Knife') && live(get(game_state, c.attacker.i, c.attacker.j))) {
+            game_state.choice = { ...c, kind: 'knife' };
+            game_state.phase = 'choice';
+            game_state.priority = c.i;
+            return;
+        }
+        if (c.why === 'empty deck') {
+            game_state.fatigue_remaining--;
+            if (game_state.fatigue_remaining > 0) {
+                game_state.choice = {
+                    kind: 'fatigue',
+                    i: c.i
+                };
+                game_state.phase = 'choice';
+                game_state.priority = c.i;
+                return;
+            }
+        }
+        c.after === 'upkeep' ? upkeep(game_state) : open(game_state, 1 - c.i);
+    }
+    function chooseLife(game_state, action) {
+        let c = game_state.choice, hero_card = get(game_state, c.i, c.j);
+        let card = hero_card.lp.splice(action.index, 1)[0];
+        if (hero_card.known)
+            hero_card.known.splice(action.index, 1);
+        if (c.why === 'attack' && c.attacker) {
+            let source = get(game_state, c.attacker.i, c.attacker.j);
+            if (source?.n === 'Afreet')
+                source.afreetHit = true;
+        }
+        if (!hero_card.lp.length)
+            hero_card.protect = false;
+        log(game_state, `${who(c.i)}: ${hero_card.n} loses 1 LP (${hero_card.lp.length} remain) — ${c.why}.`);
+        let result = ready(game_state, 1 - c.i, 'Raine');
+        let card_index = { ...c, card, koYue: hero_card.n === 'Yue' && !hero_card.lp.length };
+        if (result !== undefined) {
+            game_state.choice = { ...card_index, kind: 'raine', r: result };
+            game_state.priority = 1 - c.i;
+        }
+        else
+            completeLoss(game_state, card_index);
+    }
+    function spellTargets(game_state, player_index, card_key) {
+        let player = game_state.p[player_index], opponent = game_state.p[1 - player_index], own_slots = slots(game_state, player_index), opponent_slots = slots(game_state, 1 - player_index), available_actions = [];
+        let add = (slot_index, t, extra = {}) => available_actions.push({ j: slot_index, t, ...extra });
+        switch (card_key) {
+            case 'Yosele':
+                for (let slot_index of own_slots)
+                    if (!get(game_state, player_index, slot_index).protect)
+                        add(slot_index, player_index);
+                for (let slot_index of opponent_slots)
+                    if (!get(game_state, 1 - player_index, slot_index).protect)
+                        add(slot_index, 1 - player_index);
+                break;
+            case 'Afreet':
+                for (let target_player_index of [player_index, 1 - player_index])
+                    for (let slot_index of slots(game_state, target_player_index))
+                        if (stats(get(game_state, target_player_index, slot_index))[1] <= 3)
+                            add(slot_index, target_player_index);
+                break;
+            case 'Vassago':
+                for (let slot_index of own_slots)
+                    add(slot_index, player_index);
+                for (let slot_index of opponent_slots)
+                    add(slot_index, 1 - player_index);
+                break;
+            case 'Joggur':
+                for (let target_player_index of [player_index, 1 - player_index])
+                    for (let slot_index of slots(game_state, target_player_index)) {
+                        for (let cost of uniq(player.hand.filter(isWeapon)))
+                            add(slot_index, target_player_index, { weaponCost: cost });
+                        for (let weapon_slot_index of slots(game_state, player_index, banish_card => !!banish_card && !!banish_card.w))
+                            add(slot_index, target_player_index, { weaponSlot: weapon_slot_index, weaponId: get(game_state, player_index, weapon_slot_index).w.id });
+                    }
+                break;
+            case 'Chiharu':
+                for (let target_player_index of [player_index, 1 - player_index])
+                    for (let card of uniq(game_state.p[target_player_index].grave))
+                        available_actions.push({ graveOwner: target_player_index, card });
+                break;
+            case 'Drake':
+                for (let target_player_index of [player_index, 1 - player_index])
+                    for (let slot_index of slots(game_state, target_player_index, hero_card => !!hero_card))
+                        for (let gear_card of get(game_state, target_player_index, slot_index).e)
+                            available_actions.push({ j: slot_index, t: target_player_index, g: gear_card.id });
+                break;
+            case 'Raine':
+                for (let banish_card of uniq(player.grave.filter(isWeapon)))
+                    for (let recover_card of uniq(player.grave.filter(isWeapon)))
+                        if (banish_card !== recover_card || player.grave.filter(c => c === banish_card).length >= 2)
+                            available_actions.push({ ban: banish_card, take: recover_card });
+                break;
+            case 'Aetrus': {
+                let pending_spell = game_state.stack.at(-1);
+                if (pending_spell?.kind === 'spell' && !pending_spell.canceled)
+                    available_actions.push({ event: pending_spell.id });
+                break;
+            }
+            case 'Yue':
+                if (game_state.turn === player_index && !has(game_state, player_index, 'Yue') && !game_state.endRequested && game_state.phase === 'main')
+                    for (let slot_index of own_slots)
+                        if (get(game_state, player_index, slot_index).lp.length === 1)
+                            add(slot_index, player_index);
+                break;
+        }
+        return available_actions;
+    }
+    function spellLabel(card_key, spell_target) {
+        if (card_key === 'Raine')
+            return `recover ${spell_target.take}, remove ${spell_target.ban}`;
+        if (card_key === 'Aetrus')
+            return 'negate pending spell';
+        if (card_key === 'Chiharu')
+            return `banish ${spell_target.card} from ${who(spell_target.graveOwner)} graveyard and draw`;
+        if (card_key === 'Joggur')
+            return spell_target.weaponCost ? `discard ${spell_target.weaponCost}` : `destroy weapon in your slot ${spell_target.weaponSlot + 1}`;
+        return '';
+    }
+    function actions(game_state) {
+        if (game_state.phase === 'over')
+            return [];
+        let player_index = game_state.priority, player = game_state.p[player_index], available_actions = [], add = (type, label, data = {}) => available_actions.push({ type, label, ...data });
+        if (game_state.phase === 'choice') {
+            let pending_choice = game_state.choice, hero_card = get(game_state, pending_choice.i, pending_choice.j);
+            switch (pending_choice.kind) {
+                case 'fatigue':
+                    for (let slot_index of slots(game_state, pending_choice.i))
+                        add('fatigue', `Draw LP from ${get(game_state, pending_choice.i, slot_index).n}`, { j: slot_index });
+                    break;
+                case 'upkeep':
+                    for (let gear_card of gear(hero_card))
+                        add('upkeepGear', `Destroy ${CARD_DATA[gear_card.k].name} for Afreet`, { g: gear_card.id });
+                    add('upkeepLP', 'Afreet loses 1 LP');
+                    break;
+                case 'life':
+                    for (let card_index = 0; card_index < hero_card.lp.length; card_index++)
+                        add('life', `Take life card ${card_index + 1}${hero_card.known?.[card_index] ? ' (' + CARD_DATA[hero_card.lp[card_index]].name + ')' : ''}`, { index: card_index, j: pending_choice.j });
+                    break;
+                case 'raine':
+                    add('deny', 'Tap Raine to deny life card', { j: pending_choice.r });
+                    add('allow', 'Allow life card');
+                    break;
+                case 'knife':
+                    add('knife', 'Discard Throwing Knife to retaliate', { k: 'Knife' });
+                    add('allow', 'Do not retaliate');
+                    break;
+                case 'handLimit':
+                    for (let card_key of uniq(player.hand))
+                        add('discard', `Discard ${CARD_DATA[card_key].name}`, { k: card_key });
+                    break;
+            }
+            return available_actions;
+        }
+        let main = game_state.phase === 'main', attack = [...game_state.stack].reverse().find(e => e.kind === 'attack' && !e.canceled), own_slots = slots(game_state, player_index), opponent_slots = slots(game_state, 1 - player_index), labelTarget = t => t.j === undefined ? '' : ` → ${who(t.t)} ${get(game_state, t.t, t.j)?.n || 'slot'}`;
+        if (main) {
+            add('end', 'End turn');
+            if (game_state.turnNo > 1)
+                for (let slot_index of own_slots) {
+                    let hero_card = get(game_state, player_index, slot_index);
+                    if (hero_card.tap || hero_card.stopped)
+                        continue;
+                    for (let spell_target of targets(game_state, player_index)) {
+                        let defender = get(game_state, 1 - player_index, spell_target);
+                        for (let weapon of [true, false]) {
+                            if (weapon && (!hero_card.w || hero_card.w.tap))
+                                continue;
+                            add('attack', `${hero_card.n} ${weapon ? 'weapon attacks' : 'attacks'} ${defender.n}`, { j: slot_index, t: spell_target, weapon });
+                            if (hero_card.n === 'Joggur')
+                                for (let gear_card of activeGear(defender))
+                                    add('attack', `Joggur ${weapon ? 'weapon' : 'basic'} destroys ${CARD_DATA[gear_card.k].name} on ${defender.n}`, {
+                                        j: slot_index,
+                                        t: spell_target,
+                                        weapon, g: gear_card.id
+                                    });
+                        }
+                    }
+                }
+            for (let card_key of uniq(player.hand)) {
+                if (isWeapon(card_key)) {
+                    for (let slot_index of slots(game_state, player_index, hero_card => !!hero_card)) {
+                        let hero_card = get(game_state, player_index, slot_index);
+                        if (!live(hero_card) || hero_card.w && !hero_card.w.tap)
+                            continue;
+                        add('equip', `Equip ${CARD_DATA[card_key].name} → ${hero_card.n}`, { k: card_key, j: slot_index });
+                    }
+                }
+                else if (CARD_DATA[card_key].type === 'equipment') {
+                    for (let slot_index of own_slots) {
+                        let hero_card = get(game_state, player_index, slot_index);
+                        if (hero_card.e.length >= 2 || card_key === 'Shield' && hero_card.e.some(gear_card => gear_card.k === card_key))
+                            continue;
+                        for (let hidden of [false, true])
+                            add('equip', `Equip ${CARD_DATA[card_key].name} ${hidden ? 'face down' : 'face up'} → ${hero_card.n}`, { k: card_key, j: slot_index, hidden });
+                    }
+                }
+                else if (card_key !== 'Yue' && !has(game_state, player_index, card_key)) {
+                    if (!game_state.swapped && player.hand.length >= 2)
+                        for (let slot_index of own_slots) {
+                            let hero_card = get(game_state, player_index, slot_index);
+                            if (hero_card.tap || hero_card.n === 'Yue')
+                                continue;
+                            let rest = player.hand.slice();
+                            remove(rest, card_key);
+                            for (let cost of uniq(rest))
+                                add('swap', `Retreat ${hero_card.n} → ${card_key} (discard ${cost})`, { k: card_key, j: slot_index, cost });
+                        }
+                    for (let slot_index = 0; slot_index < 3; slot_index++)
+                        if (!get(game_state, player_index, slot_index) && player.hand.length >= 2) {
+                            let rest = player.hand.slice();
+                            remove(rest, card_key); // specific life cards chosen via follow-up, not random
+                            for (let card_index = 1; card_index <= Math.min(3, rest.length); card_index++)
+                                add('fill', `Summon ${card_key} in slot ${slot_index + 1} with ${card_index} LP`, { k: card_key, j: slot_index, n: card_index });
+                        }
+                }
+            }
+            for (let slot_index of slots(game_state, player_index, hero_card => !!hero_card)) {
+                let hero_card = get(game_state, player_index, slot_index);
+                if (hero_card.w?.tap)
+                    add('drop', `Discard tapped ${CARD_DATA[hero_card.w.k].name} on ${hero_card.n}`, { j: slot_index, g: hero_card.w.id });
+            }
+        }
+        else
+            add('pass', 'Pass response');
+        // Locket revival is a hand effect, available on either turn.
+        if (player.hand.includes('Vision'))
+            for (let spell_target of [player_index, 1 - player_index])
+                for (let slot_index of slots(game_state, spell_target))
+                    for (let index = 0; index < get(game_state, spell_target, slot_index).lp.length; index++)
+                        add('visionLife', `Discard Apoth’s Vision: reveal ${who(spell_target)} ${get(game_state, spell_target, slot_index).n} life card ${index + 1}`, {
+                            k: 'Vision',
+                            t: spell_target,
+                            j: slot_index,
+                            index
+                        });
+        if (player.hand.includes('Locket') && player.deck.length)
+            for (let slot_index of slots(game_state, player_index, hero_card => !!hero_card && !live(hero_card)))
+                add('revive', `Discard Heart-Shaped Locket to revive ${get(game_state, player_index, slot_index).n}`, { k: 'Locket', j: slot_index });
+        // Spells are available on both turns. Costs are paid at declaration.
+        for (let card_key of uniq(player.hand.filter(isHero))) {
+            if (has(game_state, player_index, card_key))
+                continue;
+            for (let spell_target of spellTargets(game_state, player_index, card_key))
+                add('spell', `${card_key} spell${labelTarget(spell_target)} ${spellLabel(card_key, spell_target)}${card_key === 'Drake' ? ' · ' + (get(game_state, spell_target.t, spell_target.j).e.find(gear_card => gear_card.id === spell_target.g)?.hidden ? 'face-down equipment' : CARD_DATA[get(game_state, spell_target.t, spell_target.j).e.find(gear_card => gear_card.id === spell_target.g)?.k]?.name || 'equipment') : ''}`.trim(), { k: card_key, target: spell_target });
+        }
+        for (let slot_index of own_slots) {
+            let hero_card = get(game_state, player_index, slot_index);
+            if (!hero_card.tap) {
+                if (hero_card.n === 'Yosele' && player_index === game_state.turn && hero_card.lp.length === 1 && player.deck.length && !game_state.endRequested)
+                    add('heal', `Yosele heals himself`, { j: slot_index, t: slot_index });
+                if (hero_card.n === 'Chiharu' && player.deck.length && player.hand.length)
+                    for (let spell_target of own_slots.filter(spell_target => get(game_state, player_index, spell_target).lp.length < 3))
+                        for (let cost of uniq(player.hand))
+                            add('heal', `Chiharu heals ${get(game_state, player_index, spell_target).n} (discard ${cost})`, { j: slot_index, t: spell_target, cost });
+                if (attack && hero_card.n === 'Drake' && attack.i === player_index && !attack.drake && (attack.weapon || attack.j !== slot_index))
+                    add('boost', `Tap Drake: +2 ATK to ${get(game_state, player_index, attack.j)?.n}`, { j: slot_index, event: attack.id });
+                if (attack && hero_card.n === 'Aetrus' && attack.i !== player_index && !attack.aetrus)
+                    add('guard', `Tap Aetrus: +2 DEF to ${get(game_state, player_index, attack.t)?.n}`, { j: slot_index, event: attack.id });
+                for (let card_key of uniq(player.grave.filter(card_key => normals.includes(card_key) && !has(game_state, player_index, card_key))))
+                    for (let spell_target of spellTargets(game_state, player_index, card_key)) {
+                        if (hero_card.n === 'Vassago' && player.hand.length)
+                            for (let cost of uniq(player.hand))
+                                if (cost !== spell_target.weaponCost || player.hand.filter(entry => entry === cost).length > 1)
+                                    add('copy', `Vassago copies ${card_key}${labelTarget(spell_target)} ${spellLabel(card_key, spell_target)} (discard ${cost})`, {
+                                        j: slot_index,
+                                        k: card_key,
+                                        cost, target: spell_target
+                                    });
+                        for (let gear_card of hero_card.e)
+                            if (!gear_card.hidden && gear_card.k === 'Vision' && ['Air', 'Celestial', 'Shadow'].includes(CARD_DATA[hero_card.n].element))
+                                add('copy', `Apoth’s Vision copies ${card_key}${labelTarget(spell_target)} ${spellLabel(card_key, spell_target)}`, {
+                                    j: slot_index,
+                                    k: card_key,
+                                    g: gear_card.id, target: spell_target
+                                });
+                    }
+            }
+            for (let gear_card of hero_card.e) {
+                if (gear_card.hidden) {
+                    add('reveal', `Reveal ${CARD_DATA[gear_card.k].name} on ${hero_card.n}`, { j: slot_index, g: gear_card.id, k: gear_card.k });
+                    continue;
+                }
+                if (gear_card.k === 'Core' && !gear_card.tap)
+                    for (let spell_target of [player_index, 1 - player_index])
+                        for (let defender of slots(game_state, spell_target, entry => !!entry))
+                            if (spell_target !== player_index || defender !== slot_index)
+                                for (let candidate of gear(get(game_state, spell_target, defender)))
+                                    add('core', `Molten Core destroys ${candidate.hidden ? 'face-down equipment' : CARD_DATA[candidate.k].name} on ${get(game_state, spell_target, defender).n}`, {
+                                        j: slot_index,
+                                        g: gear_card.id,
+                                        t: spell_target,
+                                        z: defender,
+                                        q: candidate.id
+                                    });
+                if (gear_card.k === 'Battery' && !hero_card.tap)
+                    for (let defender of opponent_slots.filter(defender => !get(game_state, 1 - player_index, defender).stopped))
+                        add('battery', `Arcane Battery stops ${get(game_state, 1 - player_index, defender).n}`, { j: slot_index, g: gear_card.id, z: defender });
+            }
+        }
+        return available_actions;
+    }
+    function resolve(game_state, pending_event) {
+        if (pending_event.kind === 'attack') {
+            let target_hero = get(game_state, pending_event.i, pending_event.j), defender = get(game_state, 1 - pending_event.i, pending_event.t);
+            if (!live(target_hero) || !live(defender) || target_hero.stopped || pending_event.canceled) {
+                log(game_state, 'Attack canceled.');
+                resume(game_state);
+                return;
+            }
+            if (pending_event.g !== undefined) {
+                let gear_card = activeGear(defender).find(grave_owner => grave_owner.id === pending_event.g);
+                if (gear_card)
+                    destroy(game_state, 1 - pending_event.i, pending_event.t, gear_card.id);
+                else
+                    log(game_state, 'Joggur’s target is no longer available.');
+                resume(game_state);
+                return;
+            }
+            let attack_value = stats(target_hero)[0] + (pending_event.drake ? 2 : 0), defense_value = stats(defender)[1] + (pending_event.aetrus ? 2 : 0);
+            log(game_state, `${target_hero.n} attacks ${defender.n}: ${attack_value} ATK vs ${defense_value} DEF.`);
+            if (attack_value > defense_value)
+                lose(game_state, 1 - pending_event.i, pending_event.t, 'attack', { i: pending_event.i, j: pending_event.j });
+            else {
+                log(game_state, 'Attack blocked — no LP lost.');
+                resume(game_state);
+            }
+            return;
+        }
+        if (pending_event.kind === 'spell') {
+            let player = game_state.p[pending_event.i], spell_target = pending_event.target, target_hero = spell_target.j === undefined ? null : get(game_state, spell_target.t, spell_target.j), success = !pending_event.canceled;
+            let moved = false;
+            if (success) {
+                switch (pending_event.k) {
+                    case 'Yosele':
+                        if (live(target_hero)) {
+                            target_hero.protect = true;
+                            log(game_state, `${target_hero.n} is protected from the next damaging attack or card effect.`);
+                        }
+                        break;
+                    case 'Afreet': break;
+                    case 'Chiharu': {
+                        let grave_owner = game_state.p[spell_target.graveOwner];
+                        if (grave_owner.grave.includes(spell_target.card)) {
+                            remove(grave_owner.grave, spell_target.card);
+                            grave_owner.ban.push(spell_target.card);
+                            log(game_state, `${spell_target.card} banished from ${who(spell_target.graveOwner)} graveyard.`);
+                            if (player.deck.length) {
+                                player.hand.push(player.deck.pop());
+                                log(game_state, `${who(pending_event.i)} draws a card.`);
+                            }
+                        }
+                        break;
+                    }
+                    case 'Drake':
+                        if (target_hero && target_hero.e.some(gear_card => gear_card.id === spell_target.g))
+                            destroy(game_state, spell_target.t, spell_target.j, spell_target.g, true);
+                        break;
+                    case 'Raine':
+                        if (player.grave.includes(spell_target.ban) && player.grave.filter(card_key => card_key === spell_target.take).length >= (spell_target.ban === spell_target.take ? 2 : 1)) {
+                            remove(player.grave, spell_target.ban);
+                            player.ban.push(spell_target.ban);
+                            remove(player.grave, spell_target.take);
+                            player.hand.push(spell_target.take);
+                        }
+                        break;
+                    case 'Joggur':
+                        if (live(target_hero)) {
+                            if (spell_target.weaponCost && player.hand.includes(spell_target.weaponCost)) {
+                                remove(player.hand, spell_target.weaponCost);
+                                player.grave.push(spell_target.weaponCost);
+                                pending_event.paid = true;
+                            }
+                            else if (spell_target.weaponId !== undefined && get(game_state, pending_event.i, spell_target.weaponSlot)?.w?.id === spell_target.weaponId)
+                                pending_event.paid = destroy(game_state, pending_event.i, spell_target.weaponSlot, spell_target.weaponId);
+                        }
+                        break;
+                    case 'Vassago':
+                        if (live(target_hero))
+                            target_hero.nerf++;
+                        break;
+                    case 'Aetrus': {
+                        let candidate = game_state.stack.find(candidate => candidate.id === spell_target.event);
+                        if (candidate)
+                            candidate.canceled = true;
+                        break;
+                    }
+                    case 'Yue':
+                        if (live(target_hero) && target_hero.lp.length === 1 && !has(game_state, pending_event.i, 'Yue')) {
+                            for (let gear_card of gear(target_hero).slice())
+                                destroy(game_state, pending_event.i, spell_target.j, gear_card.id);
+                            target_hero.known ??= Array(target_hero.lp.length).fill(false);
+                            target_hero.known.push(true);
+                            target_hero.lp.push(target_hero.n);
+                            target_hero.n = 'Yue';
+                            target_hero.tap = false;
+                            target_hero.buff = 0;
+                            target_hero.nerf = 0;
+                            target_hero.protect = false;
+                            target_hero.stopped = false;
+                            moved = true;
+                            log(game_state, 'Yue enters with 2 LP.');
+                        }
+                        break;
+                }
+            }
+            if (!moved)
+                (pending_event.source === 'grave' ? player.ban : player.grave).push(pending_event.k);
+            log(game_state, `${pending_event.k} spell ${success ? 'resolves' : 'negated'}.`);
+            if (success && live(target_hero) && ((pending_event.k === 'Afreet' && stats(target_hero)[1] <= 3) || (pending_event.k === 'Joggur' && pending_event.paid))) {
+                lose(game_state, spell_target.t, spell_target.j, pending_event.k + ' spell');
+                return;
+            }
+            resume(game_state);
             return;
         }
     }
-
-    c.after === 'upkeep' ? upkeep(s) : open(s, 1 - c.i);
-}
-
-function chooseLife(s,a){let c=s.choice,h=get(s,c.i,c.j);let card=h.lp.splice(a.index,1)[0];if(c.why==='attack'&&c.attacker){let source=get(s,c.attacker.i,c.attacker.j);if(source?.n==='Afreet')source.afreetHit=true;}if(!h.lp.length)h.protect=false;log(s,`${who(c.i)}: ${h.n} loses 1 LP (${h.lp.length} remain) — ${c.why}.`);let r=ready(s,1-c.i,'Raine');let n={...c,card,koYue:h.n==='Yue'&&!h.lp.length};if(r!==undefined){s.choice={...n,kind:'raine',r};s.priority=1-c.i;}else completeLoss(s,n);}
-function spellTargets(s,i,k){let a=s.p[i],b=s.p[1-i],own=slots(s,i),opp=slots(s,1-i),out=[];let add=(j,t,extra={})=>out.push({j,t,...extra});switch(k){case 'Yosele':for(let j of own)if(!get(s,i,j).protect)add(j,i);for(let j of opp)if(!get(s,1-i,j).protect)add(j,1-i);break;case 'Afreet':case 'Vassago':for(let j of own)add(j,i);for(let j of opp)add(j,1-i);break;case 'Joggur':for(let j of own)add(j,i);for(let j of opp)add(j,1-i);break;case 'Chiharu':if([...a.grave,...b.grave].some(isHero))out.push({});break;case 'Drake':for(let t of [i,1-i])for(let j of slots(s,t,h=>!!h))for(let g of get(s,t,j).e)out.push({j,t,g:g.id});break;case 'Raine':for(let x of uniq(a.grave.filter(isWeapon)))for(let y of uniq(a.grave.filter(isWeapon)))if(x!==y||a.grave.filter(c=>c===x).length>=2)out.push({ban:x,take:y});break;case 'Aetrus':{let e=s.stack.at(-1);if(e?.kind==='spell'&&!e.canceled)out.push({event:e.id});break;}case 'Yue':if(s.turn===i&&!has(s,i,'Yue')&&!s.endRequested&&s.phase==='main')for(let j of own)if(get(s,i,j).lp.length===1)add(j,i);break;}return out;}
-function spellLabel(k,t){if(k==='Raine')return `recover ${t.take}, remove ${t.ban}`;if(k==='Aetrus')return 'negate pending spell';if(k==='Chiharu')return 'purge hero cards from graveyards';return '';}
-function actions(s){if(s.phase==='over')return [];let i=s.priority,p=s.p[i],out=[],add=(type,label,data={})=>out.push({type,label,...data});if(s.phase==='choice'){let c=s.choice,h=get(s,c.i,c.j);switch(c.kind){case 'fatigue':for(let j of slots(s,c.i))add('fatigue',`Draw LP from ${get(s,c.i,j).n}`,{j});break;case 'upkeep':for(let g of gear(h))add('upkeepGear',`Destroy ${C[g.k].name} for Afreet`,{g:g.id});add('upkeepLP','Afreet loses 1 LP');break;case 'life':for(let n=0;n<h.lp.length;n++)add('life',`Take life card ${n+1}`,{index:n,j:c.j});break;case 'raine':add('deny','Tap Raine to deny life card',{j:c.r});add('allow','Allow life card');break;case 'knife':add('knife','Discard Throwing Knife to retaliate',{k:'Knife'});add('allow','Do not retaliate');break;case 'handLimit':for(let k of uniq(p.hand))add('discard',`Discard ${C[k].name}`,{k});break;}return out;}
-let main=s.phase==='main',attack=[...s.stack].reverse().find(e=>e.kind==='attack'&&!e.canceled),own=slots(s,i),opp=slots(s,1-i),labelTarget=t=>t.j===undefined?'':` → ${who(t.t)} ${get(s,t.t,t.j)?.n||'slot'}`;
-if(main){add('end','End turn');if(s.turnNo>1)for(let j of own){let h=get(s,i,j);if(h.tap||h.stopped)continue;for(let t of targets(s,i)){let z=get(s,1-i,t);for(let weapon of [true,false]){if(weapon&&(!h.w||h.w.tap))continue;add('attack',`${h.n} ${weapon?'weapon attacks':'attacks'} ${z.n}`,{j,t,weapon});if(h.n==='Joggur')for(let g of activeGear(z))add('attack',`Joggur ${weapon?'weapon':'basic'} destroys ${C[g.k].name} on ${z.n}`,{j,t,weapon,g:g.id});}}}
-for(let k of uniq(p.hand)){if(isWeapon(k)){for(let j of slots(s,i,h=>!!h)){let h=get(s,i,j);if(!live(h)||h.w&&!h.w.tap)continue;add('equip',`Equip ${C[k].name} → ${h.n}`,{k,j});}}else if(C[k].type==='equipment'){for(let j of own){let h=get(s,i,j);if(h.e.length>=2||k==='Shield'&&h.e.some(g=>g.k===k))continue;for(let hidden of [false,true])add('equip',`Equip ${C[k].name} ${hidden?'face down':'face up'} → ${h.n}`,{k,j,hidden});}}else if(k!=='Yue'&&!has(s,i,k)){if(!s.swapped&&p.hand.length>=2)for(let j of own){let h=get(s,i,j);if(h.tap||h.n==='Yue')continue;let rest=p.hand.slice();remove(rest,k);for(let cost of uniq(rest))add('swap',`Retreat ${h.n} → ${k} (discard ${cost})`,{k,j,cost});}for(let j=0;j<3;j++)if(!get(s,i,j)&&p.hand.length>=2){let rest=p.hand.slice();remove(rest,k); // specific life cards chosen via follow-up, not random
-for(let n=1;n<=Math.min(3,rest.length);n++)add('fill',`Summon ${k} in slot ${j+1} with ${n} LP`,{k,j,n});}}}
-for(let j of slots(s,i,h=>!!h)){let h=get(s,i,j);if(h.w?.tap)add('drop',`Discard tapped ${C[h.w.k].name} on ${h.n}`,{j,g:h.w.id});}
-}else add('pass','Pass response');
-// Locket revival is a hand effect, available on either turn.
-if(p.hand.includes('Locket')&&p.deck.length)for(let j of slots(s,i,h=>!!h&&!live(h)))add('revive',`Discard Heart-Shaped Locket to revive ${get(s,i,j).n}`,{k:'Locket',j});
-// Spells are available on both turns. Costs are paid at declaration.
-for(let k of uniq(p.hand.filter(isHero))){if(has(s,i,k))continue;for(let t of spellTargets(s,i,k))add('spell',`${k} spell${labelTarget(t)} ${spellLabel(k,t)}${k==='Drake'?' · '+(get(s,t.t,t.j).e.find(g=>g.id===t.g)?.hidden?'face-down equipment':C[get(s,t.t,t.j).e.find(g=>g.id===t.g)?.k]?.name||'equipment'):''}`.trim(),{k,target:t});}
-for(let j of own){let h=get(s,i,j);if(!h.tap){if(h.n==='Yosele'&&i===s.turn&&h.lp.length===1&&p.deck.length&&!s.endRequested)add('heal',`Yosele heals himself`,{j,t:j});if(h.n==='Chiharu'&&p.deck.length&&p.hand.length)for(let t of own.filter(t=>get(s,i,t).lp.length<3))for(let cost of uniq(p.hand))add('heal',`Chiharu heals ${get(s,i,t).n} (discard ${cost})`,{j,t,cost});if(attack&&h.n==='Drake'&&attack.i===i&&!attack.drake&&(attack.weapon||attack.j!==j))add('boost',`Tap Drake: +2 ATK to ${get(s,i,attack.j)?.n}`,{j,event:attack.id});if(attack&&h.n==='Aetrus'&&attack.i!==i&&!attack.aetrus)add('guard',`Tap Aetrus: +2 DEF to ${get(s,i,attack.t)?.n}`,{j,event:attack.id});
-for(let k of uniq(p.grave.filter(k=>normals.includes(k)&&!has(s,i,k))))for(let t of spellTargets(s,i,k)){if(h.n==='Vassago'&&p.hand.length)for(let cost of uniq(p.hand))add('copy',`Vassago copies ${k}${labelTarget(t)} (discard ${cost})`,{j,k,cost,target:t});for(let g of h.e)if(!g.hidden&&g.k==='Vision'&&['Air','Celestial','Shadow'].includes(C[h.n].element))add('copy',`Apoth’s Vision copies ${k}${labelTarget(t)}`,{j,k,g:g.id,target:t});}}
-for(let g of h.e){if(g.hidden){add('reveal',`Reveal ${C[g.k].name} on ${h.n}`,{j,g:g.id,k:g.k});continue;}if(g.k==='Core'&&!g.tap)for(let t of [i,1-i])for(let z of slots(s,t,x=>!!x))if(t!==i||z!==j)for(let q of gear(get(s,t,z)))add('core',`Molten Core destroys ${q.hidden?'face-down equipment':C[q.k].name} on ${get(s,t,z).n}`,{j,g:g.id,t,z,q:q.id});if(g.k==='Battery'&&!h.tap)for(let z of opp.filter(z=>!get(s,1-i,z).stopped))add('battery',`Arcane Battery stops ${get(s,1-i,z).n}`,{j,g:g.id,z});}}
-return out;}
-function resolve(s,e){if(e.kind==='attack'){let h=get(s,e.i,e.j),z=get(s,1-e.i,e.t);if(!live(h)||!live(z)||h.stopped||e.canceled){log(s,'Attack canceled.');resume(s);return;}if(e.g!==undefined){let g=activeGear(z).find(x=>x.id===e.g);if(g)destroy(s,1-e.i,e.t,g.id);else log(s,'Joggur’s target is no longer available.');resume(s);return;}let at=stats(h)[0]+(e.drake?2:0),df=stats(z)[1]+(e.aetrus?2:0);log(s,`${h.n} attacks ${z.n}: ${at} ATK vs ${df} DEF.`);if(at>df)lose(s,1-e.i,e.t,'attack',{i:e.i,j:e.j});else{log(s,'Attack blocked — no LP lost.');resume(s);}return;}
-if(e.kind==='spell'){let p=s.p[e.i],t=e.target,h=t.j===undefined?null:get(s,t.t,t.j),success=!e.canceled;let moved=false;if(success){switch(e.k){case 'Yosele':if(live(h)){h.protect=true;log(s,`${h.n} is protected from the next damaging attack or card effect.`);}break;case 'Afreet':break;case 'Chiharu':for(let x of s.p){for(let k of x.grave.slice())if(isHero(k)){remove(x.grave,k);x.ban.push(k);}}break;case 'Drake':if(h&&h.e.some(g=>g.id===t.g))destroy(s,t.t,t.j,t.g,true);break;case 'Raine':if(p.grave.includes(t.ban)&&p.grave.filter(k=>k===t.take).length>=(t.ban===t.take?2:1)){remove(p.grave,t.ban);p.ban.push(t.ban);remove(p.grave,t.take);p.hand.push(t.take);}break;case 'Joggur':if(live(h))h.buff+=2;break;case 'Vassago':if(live(h))h.nerf++;break;case 'Aetrus':{let q=s.stack.find(q=>q.id===t.event);if(q)q.canceled=true;break;}case 'Yue':if(live(h)&&h.lp.length===1&&!has(s,e.i,'Yue')){for(let g of gear(h).slice())destroy(s,e.i,t.j,g.id);h.lp.push(h.n);h.n='Yue';h.tap=false;h.buff=0;h.nerf=0;h.protect=false;h.stopped=false;moved=true;log(s,'Yue enters with 2 LP.');}break;}}
-if(!moved)(e.source==='grave'?p.ban:p.grave).push(e.k);log(s,`${e.k} spell ${success?'resolves':'negated'}.`);if(success&&e.k==='Afreet'&&live(h)){lose(s,t.t,t.j,'Afreet spell');return;}resume(s);return;}}
-function step(s,a,validate=true){if(validate&&!actions(s).some(x=>JSON.stringify(x)===JSON.stringify(a)))throw Error('Illegal action: '+a.type);let i=s.priority,p=s.p[i],h=get(s,i,a.j),c=s.choice;switch(a.type){case 'fatigue':lose(s,i,a.j,'empty deck',null,'upkeep',false);return s;case 'upkeepGear':destroy(s,i,c.j,a.g);s.choice=null;finishTurn(s);return s;case 'upkeepLP':lose(s,i,c.j,'Afreet upkeep',null,'resume',true);return s;case 'life':chooseLife(s,a);return s;case 'deny':get(s,i,c.r).tap=true;completeLoss(s,c,true);return s;case 'allow':if(c.kind==='raine')completeLoss(s,c);else c.after==='upkeep'?upkeep(s):open(s,1-c.i);return s;case 'knife':remove(p.hand,'Knife');p.grave.push('Knife');log(s,'Throwing Knife retaliates.');lose(s,c.attacker.i,c.attacker.j,'Throwing Knife');return s;case 'discard':remove(p.hand,a.k);p.grave.push(a.k);log(s,`${who(i)} discards ${a.k}.`);finishTurn(s);return s;case 'pass':if(++s.passes<2){s.priority=1-i;return s;}if(s.stack.length)resolve(s,s.stack.pop());else resume(s);return s;case 'end':s.endRequested=true;open(s,1-i);return s;case 'attack':if(a.weapon)h.w.tap=true;else{h.tap=true;s.endRequested=true;}log(s,`${who(i)} declares ${a.label}.`);push(s,{kind:'attack',i,j:a.j,t:a.t,g:a.g,weapon:a.weapon,weaponId:a.weapon?h.w.id:null});open(s,i);return s;case 'revive':remove(p.hand,'Locket');p.grave.push('Locket');heal(s,i,a.j);log(s,`${who(i)} discards Heart-Shaped Locket to revive ${h.n}.`);break;case 'equip':{remove(p.hand,a.k);let g={id:++s.uid,k:a.k,tap:false,hidden:!!a.hidden};if(isWeapon(a.k)){if(h.w)destroy(s,i,a.j,h.w.id);h.w=g;if(a.k==='Locket')heal(s,i,a.j);}else h.e.push(g);log(s,`${who(i)} equips ${g.hidden?'face-down equipment':C[a.k].name} on ${h.n}.`);break;}case 'drop':destroy(s,i,a.j,a.g);break;case 'swap':remove(p.hand,a.k);remove(p.hand,a.cost);p.grave.push(a.cost);p.hand.push(h.n);log(s,`${who(i)} retreats ${h.n} into ${a.k}.`);h.n=a.k;h.afreetHit=false;h.protect=false;s.swapped=true;break;case 'fill':{remove(p.hand,a.k);s.choice={kind:'fill',i,j:a.j,n:a.n,k:a.k,lp:[]};s.phase='choice';s.priority=i;return s;}case 'fillLP':{remove(p.hand,a.k);c.lp.push(a.k);if(c.lp.length===c.n){p.h[c.j]=hero(c.k,c.lp);log(s,`${who(i)} summons ${c.k} with ${c.n} LP.`);s.choice=null;open(s,1-i);}return s;}case 'spell':remove(p.hand,a.k);log(s,`${who(i)} casts ${a.k}.`);push(s,{kind:'spell',i,k:a.k,target:a.target,source:'hand'});return s;case 'copy':{h.tap=true;if(a.g)destroy(s,i,a.j,a.g);else{remove(p.hand,a.cost);p.grave.push(a.cost);}remove(p.grave,a.k);log(s,`${who(i)} copies ${a.k} spell.`);push(s,{kind:'spell',i,k:a.k,target:a.target,source:'grave'});return s;}case 'heal':if(a.cost){remove(p.hand,a.cost);p.grave.push(a.cost);}h.tap=true;heal(s,i,a.t);break;case 'boost':case 'guard':{h.tap=true;let e=s.stack.find(e=>e.id===a.event);e[a.type==='boost'?'drake':'aetrus']=true;log(s,`${h.n} grants ${a.type==='boost'?'+2 ATK':'+2 DEF'}.`);break;}case 'reveal':h.e.find(g=>g.id===a.g).hidden=false;log(s,`${who(i)} reveals ${a.k}.`);break;case 'core':destroy(s,i,a.j,a.g);destroy(s,a.t,a.z,a.q);break;case 'battery':h.tap=true;destroy(s,i,a.j,a.g);get(s,1-i,a.z).stopped=true;log(s,`${get(s,1-i,a.z).n} cannot attack this turn.`);break;default:throw Error('Unhandled action '+a.type);}
-open(s,1-i);return s;}
-// Empty-slot life card selection, kept explicit rather than randomly allocating hand cards.
-const baseActions=actions;actions=function(s){if(s.phase==='choice'&&s.choice.kind==='fill')return uniq(s.p[s.priority].hand).map(k=>({type:'fillLP',label:`Use ${C[k].name} as life card (${s.choice.lp.length+1}/${s.choice.n})`,k}));return baseActions(s);};
-function audit(s){for(let i=0;i<2;i++){let p=s.p[i],pending=s.stack.filter(e=>e.kind==='spell'&&e.i===i).map(e=>e.k),choice=s.choice,extra=[];if(choice?.i===i){if(choice.kind==='raine')extra.push(choice.card);if(choice.kind==='fill')extra.push(choice.k,...choice.lp);}let all=[...p.deck,...p.hand,...p.grave,...p.ban,...pending,...extra];for(let h of p.h)if(h){all.push(h.n,...h.lp,...gear(h).map(g=>g.k));if(h.lp.length>3||h.e.length>2||h.e.filter(g=>g.k==='Shield').length>1)throw Error('Slot limit');}if(all.length!==s.initial[i])throw Error(`Card conservation P${i}: ${all.length} != ${s.initial[i]} (${s.phase}/${choice?.kind})`);if(uniq(p.h.filter(Boolean).map(h=>h.n)).length!==p.h.filter(Boolean).length)throw Error('Duplicate heroes');}return true;}
-// The AI receives a redacted view, never the opponent's hand, deck or unrevealed gear identities.
-function view(s,i){let v=copy(s);for(let t of [0,1]){v.p[t].deck=v.p[t].deck.map(()=>null);for(let h of v.p[t].h)if(h){h.lp=h.lp.map(()=>null);if(t!==i)for(let g of h.e)if(g.hidden)g.k=null;}if(t!==i)v.p[t].hand=v.p[t].hand.map(()=>null);}if(v.choice?.card)v.choice.card=null;return v;}
-global.TH={C,ids,normals,defaultDeck,deckError,makeGame,actions,step,stats,live,slots,get,gear,activeGear,targets,ready,has,audit,view,copy};
+    function step(game_state, action, validate = true) {
+        if (validate && !actions(game_state).some(entry => JSON.stringify(entry) === JSON.stringify(action)))
+            throw Error('Illegal action: ' + action.type);
+        let player_index = game_state.priority, player = game_state.p[player_index], hero_card = get(game_state, player_index, action.j), pending_choice = game_state.choice;
+        switch (action.type) {
+            case 'visionLife': {
+                let defender = get(game_state, action.t, action.j);
+                remove(player.hand, 'Vision');
+                player.grave.push('Vision');
+                defender.known ??= Array(defender.lp.length).fill(false);
+                defender.known[action.index] = true;
+                log(game_state, `${who(action.t)} ${defender.n} life card ${action.index + 1} revealed: ${CARD_DATA[defender.lp[action.index]].name}.`);
+                break;
+            }
+            case 'fatigue':
+                lose(game_state, player_index, action.j, 'empty deck', null, 'upkeep', false);
+                return game_state;
+            case 'upkeepGear':
+                destroy(game_state, player_index, pending_choice.j, action.g);
+                game_state.choice = null;
+                finishTurn(game_state);
+                return game_state;
+            case 'upkeepLP':
+                lose(game_state, player_index, pending_choice.j, 'Afreet upkeep', null, 'resume', true);
+                return game_state;
+            case 'life':
+                chooseLife(game_state, action);
+                return game_state;
+            case 'deny':
+                get(game_state, player_index, pending_choice.r).tap = true;
+                completeLoss(game_state, pending_choice, true);
+                return game_state;
+            case 'allow':
+                if (pending_choice.kind === 'raine')
+                    completeLoss(game_state, pending_choice);
+                else
+                    pending_choice.after === 'upkeep' ? upkeep(game_state) : open(game_state, 1 - pending_choice.i);
+                return game_state;
+            case 'knife':
+                remove(player.hand, 'Knife');
+                player.grave.push('Knife');
+                log(game_state, 'Throwing Knife retaliates.');
+                lose(game_state, pending_choice.attacker.i, pending_choice.attacker.j, 'Throwing Knife');
+                return game_state;
+            case 'discard':
+                remove(player.hand, action.k);
+                player.grave.push(action.k);
+                log(game_state, `${who(player_index)} discards ${action.k}.`);
+                finishTurn(game_state);
+                return game_state;
+            case 'pass':
+                if (++game_state.passes < 2) {
+                    game_state.priority = 1 - player_index;
+                    return game_state;
+                }
+                if (game_state.stack.length)
+                    resolve(game_state, game_state.stack.pop());
+                else
+                    resume(game_state);
+                return game_state;
+            case 'end':
+                game_state.endRequested = true;
+                open(game_state, 1 - player_index);
+                return game_state;
+            case 'attack':
+                if (action.weapon)
+                    hero_card.w.tap = true;
+                else {
+                    hero_card.tap = true;
+                    game_state.endRequested = true;
+                }
+                log(game_state, `${who(player_index)} declares ${action.label}.`);
+                push(game_state, {
+                    kind: 'attack',
+                    i: player_index,
+                    j: action.j, t: action.t, g: action.g, weapon: action.weapon, weaponId: action.weapon ? hero_card.w.id : null
+                });
+                open(game_state, player_index);
+                return game_state;
+            case 'revive':
+                remove(player.hand, 'Locket');
+                player.grave.push('Locket');
+                heal(game_state, player_index, action.j);
+                log(game_state, `${who(player_index)} discards Heart-Shaped Locket to revive ${hero_card.n}.`);
+                break;
+            case 'equip': {
+                remove(player.hand, action.k);
+                let gear_card = {
+                    id: ++game_state.uid, k: action.k, tap: false, hidden: !!action.hidden
+                };
+                if (isWeapon(action.k)) {
+                    if (hero_card.w)
+                        destroy(game_state, player_index, action.j, hero_card.w.id);
+                    hero_card.w = gear_card;
+                    if (action.k === 'Locket')
+                        heal(game_state, player_index, action.j);
+                }
+                else
+                    hero_card.e.push(gear_card);
+                log(game_state, `${who(player_index)} equips ${gear_card.hidden ? 'face-down equipment' : CARD_DATA[action.k].name} on ${hero_card.n}.`);
+                break;
+            }
+            case 'drop':
+                destroy(game_state, player_index, action.j, action.g);
+                break;
+            case 'swap':
+                remove(player.hand, action.k);
+                remove(player.hand, action.cost);
+                player.grave.push(action.cost);
+                player.hand.push(hero_card.n);
+                log(game_state, `${who(player_index)} retreats ${hero_card.n} into ${action.k}.`);
+                hero_card.n = action.k;
+                hero_card.afreetHit = false;
+                hero_card.protect = false;
+                game_state.swapped = true;
+                break;
+            case 'fill': {
+                remove(player.hand, action.k);
+                game_state.choice = {
+                    kind: 'fill',
+                    i: player_index,
+                    j: action.j, n: action.n, k: action.k, lp: []
+                };
+                game_state.phase = 'choice';
+                game_state.priority = player_index;
+                return game_state;
+            }
+            case 'fillLP': {
+                remove(player.hand, action.k);
+                pending_choice.lp.push(action.k);
+                if (pending_choice.lp.length === pending_choice.n) {
+                    player.h[pending_choice.j] = hero(pending_choice.k, pending_choice.lp);
+                    log(game_state, `${who(player_index)} summons ${pending_choice.k} with ${pending_choice.n} LP.`);
+                    game_state.choice = null;
+                    open(game_state, 1 - player_index);
+                }
+                return game_state;
+            }
+            case 'spell':
+                remove(player.hand, action.k);
+                log(game_state, `${who(player_index)} casts ${action.k}.`);
+                push(game_state, {
+                    kind: 'spell',
+                    i: player_index,
+                    k: action.k, target: action.target, source: 'hand'
+                });
+                return game_state;
+            case 'copy': {
+                hero_card.tap = true;
+                if (action.g)
+                    destroy(game_state, player_index, action.j, action.g);
+                else {
+                    remove(player.hand, action.cost);
+                    player.grave.push(action.cost);
+                }
+                remove(player.grave, action.k);
+                log(game_state, `${who(player_index)} copies ${action.k} spell.`);
+                push(game_state, {
+                    kind: 'spell',
+                    i: player_index,
+                    k: action.k, target: action.target, source: 'grave'
+                });
+                return game_state;
+            }
+            case 'heal':
+                if (action.cost) {
+                    remove(player.hand, action.cost);
+                    player.grave.push(action.cost);
+                }
+                hero_card.tap = true;
+                heal(game_state, player_index, action.t);
+                break;
+            case 'boost':
+            case 'guard': {
+                hero_card.tap = true;
+                let e = game_state.stack.find(e => e.id === action.event);
+                e[action.type === 'boost' ? 'drake' : 'aetrus'] = true;
+                log(game_state, `${hero_card.n} grants ${action.type === 'boost' ? '+2 ATK' : '+2 DEF'}.`);
+                break;
+            }
+            case 'reveal':
+                hero_card.e.find(gear_card => gear_card.id === action.g).hidden = false;
+                log(game_state, `${who(player_index)} reveals ${action.k}.`);
+                break;
+            case 'core':
+                destroy(game_state, player_index, action.j, action.g);
+                destroy(game_state, action.t, action.z, action.q);
+                break;
+            case 'battery':
+                hero_card.tap = true;
+                destroy(game_state, player_index, action.j, action.g);
+                get(game_state, 1 - player_index, action.z).stopped = true;
+                log(game_state, `${get(game_state, 1 - player_index, action.z).n} cannot attack this turn.`);
+                break;
+            default: throw Error('Unhandled action ' + action.type);
+        }
+        open(game_state, 1 - player_index);
+        return game_state;
+    }
+    // Empty-slot life card selection, kept explicit rather than randomly allocating hand cards.
+    const baseActions = actions;
+    actions = function (game_state) {
+        if (game_state.phase === 'choice' && game_state.choice.kind === 'fill')
+            return uniq(game_state.p[game_state.priority].hand).map(card_key => ({ type: 'fillLP', label: `Use ${CARD_DATA[card_key].name} as life card (${game_state.choice.lp.length + 1}/${game_state.choice.n})`, k: card_key }));
+        return baseActions(game_state);
+    };
+    function audit(game_state) {
+        for (let player_index = 0; player_index < 2; player_index++) {
+            let player = game_state.p[player_index], pending = game_state.stack.filter(e => e.kind === 'spell' && e.i === player_index).map(e => e.k), choice = game_state.choice, extra = [];
+            if (choice?.i === player_index) {
+                if (choice.kind === 'raine')
+                    extra.push(choice.card);
+                if (choice.kind === 'fill')
+                    extra.push(choice.k, ...choice.lp);
+            }
+            let all = [...player.deck, ...player.hand, ...player.grave, ...player.ban, ...pending, ...extra];
+            for (let hero_card of player.h)
+                if (hero_card) {
+                    all.push(hero_card.n, ...hero_card.lp, ...gear(hero_card).map(gear_card => gear_card.k));
+                    if (hero_card.lp.length > 3 || hero_card.e.length > 2 || hero_card.e.filter(gear_card => gear_card.k === 'Shield').length > 1)
+                        throw Error('Slot limit');
+                }
+            if (all.length !== game_state.initial[player_index])
+                throw Error(`Card conservation P${player_index}: ${all.length} != ${game_state.initial[player_index]} (${game_state.phase}/${choice?.kind})`);
+            if (uniq(player.h.filter(Boolean).map(hero_card => hero_card.n)).length !== player.h.filter(Boolean).length)
+                throw Error('Duplicate heroes');
+        }
+        return true;
+    }
+    // The AI receives a redacted view, never the opponent's hand, deck or unrevealed gear identities.
+    function view(game_state, player_index) {
+        let value = copy(game_state);
+        for (let t of [0, 1]) {
+            value.p[t].deck = value.p[t].deck.map(() => null);
+            for (let hero_card of value.p[t].h)
+                if (hero_card) {
+                    hero_card.lp = hero_card.lp.map((card_key, card_name) => hero_card.known?.[card_name] ? card_key : null);
+                    if (t !== player_index)
+                        for (let gear_card of hero_card.e)
+                            if (gear_card.hidden)
+                                gear_card.k = null;
+                }
+            if (t !== player_index)
+                value.p[t].hand = value.p[t].hand.map(() => null);
+        }
+        if (value.choice?.card)
+            value.choice.card = null;
+        return value;
+    }
+    global.TH = {
+        C: CARD_DATA,
+        ids: card_ids,
+        normals, defaultDeck, deckError, makeGame, actions, step, stats, live, slots, get, gear, activeGear, targets, ready, has, audit, view, copy
+    };
 })(globalThis);

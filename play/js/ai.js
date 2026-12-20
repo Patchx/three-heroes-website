@@ -1,28 +1,315 @@
 /* Public-information opponent; browser adaptation of V4 board-aware placement and selective retreat. */
-(function(global){
-'use strict';
-const T=global.TH,C=T.C;
-const live=T.live, get=T.get, stat=T.stats, gear=T.gear, slots=T.slots, ready=T.ready;
-const sum=a=>a.reduce((n,x)=>n+x,0), max=a=>Math.max(0,...a);
-const G={Shield:3.8,Core:3.5,Battery:3.4,Axe:3.1,Lance:3.4,Sword:3.2,Knife:2.7,Locket:2.0,Vision:2.3};
-const knownGear=g=>g.hidden&&g.k===null?2.1:G[g.k]||2;
-const attackEvent=s=>[...s.stack].reverse().find(e=>e.kind==='attack'&&!e.canceled);
-function threat(s,i){return max(slots(s,i).map(j=>stat(get(s,i,j))[0]));}
-function cardValue(s,i,k){let p=s.p[i],h=slots(s,i).map(j=>get(s,i,j)),b=s.p[1-i],open=h.some(x=>!x.w||x.w.tap),duplicate=p.hand.filter(x=>x===k).length>1;
- if(k==='Yue')return 5+2*h.some(x=>x.lp.length===1);
- if(C[k].type==='weapon'){if(k==='Locket')return 1.2+3.8*h.some(x=>x.lp.length<3&&(!x.w||x.w.tap))+3*slots(s,i,x=>x&&!live(x)).length;return (G[k]||2)+1.3*open-.4*duplicate;}
- if(C[k].type==='equipment')return (G[k]||2)+.5*h.some(x=>x.e.length<2)-.5*duplicate;
- if(T.has(s,i,k))return .9+(!duplicate?.3:0);
- let v={Yosele:3.7,Chiharu:1.5,Afreet:4.4,Drake:3.0,Raine:1.7,Joggur:3.0,Aetrus:4.1,Vassago:2.8}[k]||2;
- if(k==='Chiharu')v+=Math.min(1.7,b.grave.filter(x=>C[x]?.type==='hero').length*.3);if(k==='Raine')v+=Math.min(2,p.grave.filter(x=>C[x]?.type==='weapon').length*.5);return v-.5*duplicate;}
-function hitPotential(s,i,h,z){let [a]=stat(h),[,d]=stat(z);return a>d?1:a+2>d&&(ready(s,i,'Drake')!==undefined||s.p[i].hand?.includes('Joggur'))?.45:0;}
-function reach(s,i){let a=slots(s,i).map(j=>get(s,i,j)),z=T.targets(s,i).map(j=>get(s,1-i,j));return max(z.map(t=>sum(a.filter(h=>h.w).map(h=>hitPotential(s,i,h,t)))+max(a.map(h=>hitPotential(s,i,h,t)))));}
-function slotValue(s,i,h){let [a,d]=stat(h),lp=h.lp.length,p=s.p[i],en=slots(s,1-i).map(j=>get(s,1-i,j)),own=slots(s,i).map(j=>get(s,i,j)),mind=Math.min(...(T.targets(s,i).map(j=>stat(get(s,1-i,j))[1])),99),enemyAtk=threat(s,1-i),v=.48*a+.46*d+1.5*(a>mind)+.65*(d>=enemyAtk)+.8*!!h.w*(a>mind);
- switch(h.n){case 'Yosele':v+=.68*sum(own.filter(x=>x!==h).map(x=>Math.max(0,d-stat(x)[1])))+1.2*(lp===1&&p.deck.length>0);break;case 'Chiharu':v+=.55+1.05*own.filter(x=>x.lp.length<3).length+.6*own.some(x=>x.lp.length===1)+.3*(p.hand.length>1);break;case 'Afreet':v-=lp===1?(h.w||h.e.length?0.7:1.8):lp===2?.35:.1;v+=.4*!!h.w;break;case 'Joggur':v+=.8*Math.min(3,sum(en.map(x=>T.activeGear(x).length)))+.6*!!h.w;break;case 'Raine':v+=1.4+Math.min(1.8,reach(s,i)+reach(s,1-i))*.6;break;case 'Aetrus':v+=.5+.7*own.filter(x=>enemyAtk>stat(x)[1]&&enemyAtk<=stat(x)[1]+2).length;break;case 'Drake':v+=.45+.9*own.filter(x=>stat(x)[0]<=mind&&stat(x)[0]+2>mind).length;break;case 'Vassago':v+=.45*Math.min(4,new Set(p.grave.filter(x=>C[x]?.type==='hero'&&!T.has(s,i,x))).size)+.25*(p.hand.length>1);break;}return v;}
-function pendingDamage(s,i,j){let e=attackEvent(s);if(!e||e.i===i||e.t!==j)return false;let a=get(s,e.i,e.j),h=get(s,i,j);return live(a)&&live(h)&&!a.stopped&&!h.protect&&e.g===undefined&&stat(a)[0]+(e.drake?2:0)>stat(h)[1]+(e.aetrus?2:0);}
-function eventThreat(s,i){let e=s.stack.at(-1);if(!e||e.i===i||e.canceled)return 0;if(e.kind==='attack')return pendingDamage(s,i,e.t)?(get(s,i,e.t).lp.length===1?9:4):0;let t=e.target,h=t.j===undefined?null:get(s,t.t,t.j);switch(e.k){case 'Afreet':return t.t===i&&live(h)&&!h.protect?(h.lp.length===1?12:5):0;case 'Yosele':return t.t!==i?3.2:0;case 'Joggur':return t.t!==i&&attackEvent(s)?5:1.6;case 'Vassago':return t.t===i?attackEvent(s)?5:2:0;case 'Drake':return t.t===i?4:0;case 'Aetrus':{let q=s.stack.find(q=>q.id===t.event);return q?.i===i?5:0;}case 'Yue':return 6;case 'Chiharu':return s.p[i].grave.filter(k=>C[k]?.type==='hero').length*(T.has(s,i,'Vassago')?.9:.3);case 'Raine':return 2.1;}return 0;}
-function spellScore(s,i,k,t){let h=t.j===undefined?null:get(s,t.t,t.j),mine=t.t===i,ev=attackEvent(s),p=s.p[i],b=s.p[1-i];switch(k){case 'Afreet':if(!live(h)||h.protect)return -10;return (mine?-10:1)*(mine?1:3.2+6*(h.lp.length===1)+.5*gear(h).length+1*(h.n==='Yosele'||h.n==='Chiharu'));case 'Yosele':if(!mine||!live(h)||h.protect)return -5;return pendingDamage(s,i,t.j)?(h.lp.length===1?10:4.1):s.stack.at(-1)?.k==='Afreet'&&s.stack.at(-1).target.t===i&&s.stack.at(-1).target.j===t.j?9: h.lp.length===1&&s.turn===i?1.3:-.5;case 'Chiharu':return b.grave.filter(x=>C[x]?.type==='hero').length*(T.has(s,1-i,'Vassago')?1.1:.36)-p.grave.filter(x=>C[x]?.type==='hero').length*(T.has(s,i,'Vassago')?1.3:.2);case 'Drake':{let g=h?.e.find(g=>g.id===t.g);return g&&!mine?knownGear(g)+.5+(g.k==='Shield'&&ev?2:0):-3;}case 'Raine':return cardValue(s,i,t.take)-.3;case 'Aetrus':return eventThreat(s,i)+.5;case 'Joggur':if(!mine||!live(h))return -4;if(ev&&ev.i===i&&ev.j===t.j){let z=get(s,1-i,ev.t),a=stat(h)[0]+(ev.drake?2:0),d=stat(z)[1]+(ev.aetrus?2:0);return a<=d&&a+2>d&&!z.protect?(z.lp.length===1?10:4.6):-2;}if(s.turn!==i||h.tap)return -2;return T.targets(s,i).some(j=>{let d=stat(get(s,1-i,j))[1];return stat(h)[0]<=d&&stat(h)[0]+2>d;})?3.4+!!h.w: -1;case 'Vassago':if(mine||!live(h))return -4;if(ev){let at=stat(get(s,ev.i,ev.j))[0]+(ev.drake?2:0),df=stat(get(s,1-ev.i,ev.t))[1]+(ev.aetrus?2:0);if(ev.i!==i&&ev.j===t.j&&at>df&&at-1<=df)return get(s,i,ev.t).lp.length===1?9:4.6;if(ev.i===i&&ev.t===t.j&&at===df)return h.lp.length===1?9:4.6;}return s.turn===i&&slots(s,i).some(j=>stat(get(s,i,j))[0]===stat(h)[1])?3.2:-1;case 'Yue':return 8+1.2*(6-stat(h)[0])-sum(gear(h).map(knownGear))*.5-(h.n==='Yosele'||h.n==='Chiharu'?2.5:0); }return -2;}
-function score(s,i,a,difficulty){let p=s.p[i],h=get(s,i,a.j),ev=attackEvent(s),opp=1-i,hard=difficulty==='hard';switch(a.type){case 'pass':case 'end':return 0;case 'life':return 1;case 'allow':return 0;case 'deny':return 5+(s.choice?.i!==i?1:-5);case 'knife':return 4+4*(get(s,s.choice.attacker.i,s.choice.attacker.j).lp.length===1);case 'discard':case 'fillLP':return 10-cardValue(s,i,a.k);case 'fatigue':return 3+get(s,i,a.j).lp.length-2*(get(s,i,a.j).lp.length===1)-.3*slotValue(s,i,get(s,i,a.j));case 'upkeepGear':{let g=gear(get(s,i,s.choice.j)).find(x=>x.id===a.g);return 4-knownGear(g)+3*(get(s,i,s.choice.j).lp.length===1);}case 'upkeepLP':{let h=get(s,i,s.choice.j);return h.lp.length===1?-6:h.lp.length===2?1:3;}case 'revive':return 10+.7*gear(h).length+1.5*(h.n==='Yosele'||h.n==='Chiharu')-1*(h.n==='Afreet'&&s.endRequested&&!s.upkeepPaid);case 'fill':return 9+a.n*1.5-.6*cardValue(s,i,a.k);case 'drop':return -2;case 'swap':{let temp={...h,n:a.k},cost=cardValue(s,i,a.cost),delta=slotValue(s,i,temp)-slotValue(s,i,h);if(h.n==='Afreet'&&h.lp.length===1&&!gear(h).length)delta+=2.2;return delta-.7*cost-1.2+(hard?.3:0);}case 'equip':{let old=stat(h),temp=T.copy(h);let g={id:-1,k:a.k,tap:false,hidden:false};if(C[a.k].type==='weapon')temp.w=g;else temp.e.push(g);let next=stat(temp),mind=Math.min(...T.targets(s,i).map(j=>stat(get(s,opp,j))[1]),99);let val=1.4*(next[0]-old[0])+1.05*(next[1]-old[1])+2*(old[0]<=mind&&next[0]>mind)+.9*(old[1]<threat(s,opp)&&next[1]>=threat(s,opp));if(C[a.k].type==='weapon')val+=(!h.w?2.8:-1)+1.2*(h.n==='Joggur');if(a.k==='Locket')val+=h.lp.length<3&&p.deck.length?4.4+1.8*(h.n==='Afreet')+1*(h.lp.length===1):-8;if(a.k==='Shield')val+=h.n==='Yosele'?1.8:0;if(a.k==='Battery')val+=1.3;if(a.k==='Core')val+=1.8;if(a.k==='Vision')val+=['Air','Celestial','Shadow'].includes(C[h.n].element)?2.2:-1.5;val-=.8;if(a.hidden)val+=a.k==='Shield'?.55:-.3;return val;}case 'attack':{let z=get(s,opp,a.t),[at]=stat(h),[,df]=stat(z),dr=ready(s,i,'Drake'),ae=ready(s,opp,'Aetrus'),possible=at+(dr!==undefined&&(a.weapon||dr!==a.j)?2:0)+(p.hand.includes('Joggur')&&!T.has(s,i,'Joggur')?2:0)+(p.hand.includes('Vassago')&&!T.has(s,i,'Vassago')?1:0);let score=0;if(a.g!==undefined){let g=T.activeGear(z).find(g=>g.id===a.g);score=knownGear(g)+.7*(g?.k==='Shield')+.35*!!a.weapon;}else if(z.protect)score=1.25+(a.weapon?1.1:-1);else if(at>df){score=4.5+5.1*(z.lp.length===1)+.55*gear(z).length+1*(z.n==='Yosele'||z.n==='Chiharu');if(ae!==undefined&&at<=df+2)score-=hard?2:1;if(z.e.some(g=>g.hidden)&&at<=df+2)score-=1.2;}else if(possible>df){score=1.8+4*(z.lp.length===1)-1.5*(ae!==undefined&&possible<=df+2);}else return -5;if(h.n==='Afreet'&&!h.afreetHit&&a.g===undefined&&!z.protect)score+=2.8+(h.lp.length===1?1.4:0);score+=a.weapon?3.6:0;score-=!a.weapon&&['Yosele','Chiharu','Raine','Aetrus','Vassago','Drake'].includes(h.n)?1.9:0;score-=!a.weapon&&slots(s,i).some(j=>{let x=get(s,i,j);return !x.tap&&!x.stopped&&x.w&&!x.w.tap;})?2:0;return score;}case 'heal':{let z=get(s,i,a.t),urgent=pendingDamage(s,i,a.t),lp=z.lp.length,cost=a.cost?cardValue(s,i,a.cost):0;let value=3+2.5*(lp===1)+.55*gear(z).length+.6*(z.n==='Yosele')+.6*(z.n==='Afreet'&&lp===1)+4*(urgent&&lp===1)-.8*(threat(s,opp)<=stat(z)[1]&&lp===2);if(s.turn!==i&&!urgent)value-=1.4;if(s.turn===i&&h.w&&!h.w.tap)value-=1.5;if(h.n==='Chiharu')value-=.9*cost+1.4+(p.hand.length===1?.8:0);if(p.deck.length<4)value-=1.5;return value;}case 'boost':{let e=s.stack.find(x=>x.id===a.event),z=get(s,opp,e.t),x=get(s,i,e.j),at=stat(x)[0],df=stat(z)[1]+(e.aetrus?2:0);return e.g!==undefined||z.protect?-4:at<=df&&at+2>df?8+4*(z.lp.length===1)+2*(x.n==='Afreet'&&!x.afreetHit):at>df&&at<=df+2&&ready(s,opp,'Aetrus')!==undefined?2.4:-3;}case 'guard':{let e=s.stack.find(x=>x.id===a.event),z=get(s,i,e.t),x=get(s,opp,e.j),at=stat(x)[0]+(e.drake?2:0),df=stat(z)[1];return e.g!==undefined||z.protect?-3:at>df&&at<=df+2?9+5*(z.lp.length===1):-4;}case 'reveal':{let g=h.e.find(x=>x.id===a.g),temp=T.copy(h);temp.e.find(x=>x.id===a.g).hidden=false;let d=stat(temp)[1]-stat(h)[1],at=stat(temp)[0]-stat(h)[0];if(ev&&ev.i!==i&&ev.t===a.j&&d&&pendingDamage(s,i,a.j)&&stat(get(s,opp,ev.j))[0]+(ev.drake?2:0)<=stat(temp)[1]+(ev.aetrus?2:0))return 12;if(ev&&ev.i===i&&ev.j===a.j&&at&&stat(h)[0]+(ev.drake?2:0)<=stat(get(s,opp,ev.t))[1]+(ev.aetrus?2:0)&&stat(temp)[0]+(ev.drake?2:0)>stat(get(s,opp,ev.t))[1]+(ev.aetrus?2:0))return 10;return s.turn===i&&a.k!=='Shield'?1.6+.4*at:a.k==='Battery'&&ev&&ev.i!==i?3.1:-1;}case 'core':{if(a.t===i)return -5;let g=gear(get(s,a.t,a.z)).find(g=>g.id===a.q);return knownGear(g)-2.4+(g.k==='Shield'?1.6:0)+(ev&&ev.i!==i&&ev.j===a.z?2:0)-(.9*(C[h.n].element==='Fire'||C[h.n].element==='Earth'));}case 'battery':{let z=get(s,opp,a.z);if(s.turn===i)return -3;return ev&&ev.i===opp&&ev.j===a.z&&(pendingDamage(s,i,ev.t)||ev.g!==undefined)?7+5*(get(s,i,ev.t).lp.length===1):!ev&&z.w&&!z.w.tap&&stat(z)[0]>Math.min(...slots(s,i).map(j=>stat(get(s,i,j))[1]),99)?1.6:-2;}case 'spell':case 'copy':{let v=spellScore(s,i,a.k,a.target);if(a.type==='copy')v-=a.g?1.2:.6*cardValue(s,i,a.cost)+1.2;else v-=.9;if(a.k==='Afreet'&&a.target.t!==i&&get(s,opp,a.target.j).lp.length===1)v+=2.2;return v;}default:return -10;}}
-function choose(view,legal,difficulty='hard',random=Math.random){if(!legal.length)return null;let i=view.priority;if(legal.length===1)return legal[0];if(difficulty==='easy'){let simple=legal.filter(a=>['revive','equip','attack','heal','boost','guard','end','pass','upkeepGear','upkeepLP','life','deny','allow','discard','fill','fillLP','fatigue','knife','spell'].includes(a.type));if(simple.length)legal=simple;}let jitter=difficulty==='hard'?.12:difficulty==='normal'?.9:3.1;let best=null,bestV=-Infinity;for(let a of legal){let v=score(view,i,a,difficulty)+random()*jitter;if(v>bestV){bestV=v;best=a;}}return best;}
-global.TH_AI={choose,score,cardValue};
+(function (global) {
+    'use strict';
+    const ENGINE = global.TH, CARD_DATA = ENGINE.C;
+    const live = ENGINE.live, get = ENGINE.get, stat = ENGINE.stats, gear = ENGINE.gear, slots = ENGINE.slots, ready = ENGINE.ready;
+    const sum = values => values.reduce((total, entry) => total + entry, 0), max = action => Math.max(0, ...action);
+    const G = {
+        Shield: 3.8, Core: 3.5, Battery: 3.4, Axe: 3.1, Lance: 3.4, Sword: 3.2, Knife: 2.7, Locket: 2.0, Vision: 2.3
+    };
+    const knownGear = gear_card => gear_card.hidden && gear_card.k === null ? 2.1 : G[gear_card.k] || 2;
+    const attackEvent = game_state => [...game_state.stack].reverse().find(e => e.kind === 'attack' && !e.canceled);
+    function threat(game_state, player_index) {
+        return max(slots(game_state, player_index).map(slot_index => stat(get(game_state, player_index, slot_index))[0]));
+    }
+    function cardValue(game_state, player_index, card_key) {
+        let player = game_state.p[player_index], living_heroes = slots(game_state, player_index).map(slot_index => get(game_state, player_index, slot_index)), opponent = game_state.p[1 - player_index], open = living_heroes.some(entry => !entry.w || entry.w.tap), duplicate = player.hand.filter(entry => entry === card_key).length > 1;
+        if (card_key === 'Yue')
+            return 5 + 2 * living_heroes.some(entry => entry.lp.length === 1);
+        if (CARD_DATA[card_key].type === 'weapon') {
+            if (card_key === 'Locket')
+                return 1.2 + 3.8 * living_heroes.some(entry => entry.lp.length < 3 && (!entry.w || entry.w.tap)) + 3 * slots(game_state, player_index, entry => entry && !live(entry)).length;
+            return (G[card_key] || 2) + 1.3 * open - .4 * duplicate;
+        }
+        if (CARD_DATA[card_key].type === 'equipment')
+            return (G[card_key] || 2) + .5 * living_heroes.some(entry => entry.e.length < 2) - .5 * duplicate;
+        if (ENGINE.has(game_state, player_index, card_key))
+            return .9 + (!duplicate ? .3 : 0);
+        let card_score = {
+            Yosele: 3.7, Chiharu: 1.5, Afreet: 4.4, Drake: 3.0, Raine: 1.7, Joggur: 3.0, Aetrus: 4.1, Vassago: 2.8
+        }[card_key] || 2;
+        if (card_key === 'Chiharu')
+            card_score += Math.min(1.7, opponent.grave.filter(entry => CARD_DATA[entry]?.type === 'hero').length * .3);
+        if (card_key === 'Raine')
+            card_score += Math.min(2, player.grave.filter(entry => CARD_DATA[entry]?.type === 'weapon').length * .5);
+        return card_score - .5 * duplicate;
+    }
+    function hitPotential(game_state, player_index, hero_card, defender) {
+        let [attack_value] = stat(hero_card), [, defense_value] = stat(defender);
+        return attack_value > defense_value ? 1 : attack_value + 2 > defense_value && (ready(game_state, player_index, 'Drake') !== undefined) ? .45 : 0;
+    }
+    function reach(game_state, player_index) {
+        let attackers = slots(game_state, player_index).map(slot_index => get(game_state, player_index, slot_index)), defenders = ENGINE.targets(game_state, player_index).map(slot_index => get(game_state, 1 - player_index, slot_index));
+        return max(defenders.map(target_hero => sum(attackers.filter(hero_card => hero_card.w).map(hero_card => hitPotential(game_state, player_index, hero_card, target_hero))) + max(attackers.map(hero_card => hitPotential(game_state, player_index, hero_card, target_hero)))));
+    }
+    function slotValue(game_state, player_index, hero_card) {
+        let [attack_value, defense_value] = stat(hero_card), lp = hero_card.lp.length, player = game_state.p[player_index], enemy_heroes = slots(game_state, 1 - player_index).map(slot_index => get(game_state, 1 - player_index, slot_index)), own_slots = slots(game_state, player_index).map(slot_index => get(game_state, player_index, slot_index)), minimum_enemy_defense = Math.min(...(ENGINE.targets(game_state, player_index).map(slot_index => stat(get(game_state, 1 - player_index, slot_index))[1])), 99), enemyAtk = threat(game_state, 1 - player_index), slot_score = .48 * attack_value + .46 * defense_value + 1.5 * (attack_value > minimum_enemy_defense) + .65 * (defense_value >= enemyAtk) + .8 * !!hero_card.w * (attack_value > minimum_enemy_defense);
+        switch (hero_card.n) {
+            case 'Yosele':
+                slot_score += .68 * sum(own_slots.filter(entry => entry !== hero_card).map(entry => Math.max(0, defense_value - stat(entry)[1]))) + 1.2 * (lp === 1 && player.deck.length > 0);
+                break;
+            case 'Chiharu':
+                slot_score += .55 + 1.05 * own_slots.filter(entry => entry.lp.length < 3).length + .6 * own_slots.some(entry => entry.lp.length === 1) + .3 * (player.hand.length > 1);
+                break;
+            case 'Afreet':
+                slot_score -= lp === 1 ? (hero_card.w || hero_card.e.length ? 0.7 : 1.8) : lp === 2 ? .35 : .1;
+                slot_score += .4 * !!hero_card.w;
+                break;
+            case 'Joggur':
+                slot_score += .8 * Math.min(3, sum(enemy_heroes.map(entry => ENGINE.activeGear(entry).length))) + .6 * !!hero_card.w;
+                break;
+            case 'Raine':
+                slot_score += 1.4 + Math.min(1.8, reach(game_state, player_index) + reach(game_state, 1 - player_index)) * .6;
+                break;
+            case 'Aetrus':
+                slot_score += .5 + .7 * own_slots.filter(entry => enemyAtk > stat(entry)[1] && enemyAtk <= stat(entry)[1] + 2).length;
+                break;
+            case 'Drake':
+                slot_score += .45 + .9 * own_slots.filter(entry => stat(entry)[0] <= minimum_enemy_defense && stat(entry)[0] + 2 > minimum_enemy_defense).length;
+                break;
+            case 'Vassago':
+                slot_score += .45 * Math.min(4, new Set(player.grave.filter(entry => CARD_DATA[entry]?.type === 'hero' && !ENGINE.has(game_state, player_index, entry))).size) + .25 * (player.hand.length > 1);
+                break;
+        }
+        return slot_score;
+    }
+    function pendingDamage(game_state, player_index, slot_index) {
+        let e = attackEvent(game_state);
+        if (!e || e.i === player_index || e.t !== slot_index)
+            return false;
+        let entry_list = get(game_state, e.i, e.j), hero_card = get(game_state, player_index, slot_index);
+        return live(entry_list) && live(hero_card) && !entry_list.stopped && !hero_card.protect && e.g === undefined && stat(entry_list)[0] + (e.drake ? 2 : 0) > stat(hero_card)[1] + (e.aetrus ? 2 : 0);
+    }
+    function eventThreat(game_state, player_index) {
+        let pending_event = game_state.stack.at(-1);
+        if (!pending_event || pending_event.i === player_index || pending_event.canceled)
+            return 0;
+        if (pending_event.kind === 'attack')
+            return pendingDamage(game_state, player_index, pending_event.t) ? (get(game_state, player_index, pending_event.t).lp.length === 1 ? 9 : 4) : 0;
+        let spell_target = pending_event.target, hero_card = spell_target.j === undefined ? null : get(game_state, spell_target.t, spell_target.j);
+        switch (pending_event.k) {
+            case 'Afreet': return spell_target.t === player_index && live(hero_card) && !hero_card.protect ? (hero_card.lp.length === 1 ? 12 : 5) : 0;
+            case 'Yosele': return spell_target.t !== player_index ? 3.2 : 0;
+            case 'Joggur': return spell_target.t === player_index && live(hero_card) && !hero_card.protect ? (hero_card.lp.length === 1 ? 12 : 5) : 0;
+            case 'Vassago': return spell_target.t === player_index ? attackEvent(game_state) ? 5 : 2 : 0;
+            case 'Drake': return spell_target.t === player_index ? 4 : 0;
+            case 'Aetrus': {
+                let candidate = game_state.stack.find(candidate => candidate.id === spell_target.event);
+                return candidate?.i === player_index ? 5 : 0;
+            }
+            case 'Yue': return 6;
+            case 'Chiharu': return game_state.p[player_index].grave.filter(card_key => CARD_DATA[card_key]?.type === 'hero').length * (ENGINE.has(game_state, player_index, 'Vassago') ? .9 : .3);
+            case 'Raine': return 2.1;
+        }
+        return 0;
+    }
+    function spellScore(game_state, player_index, card_key, spell_target) {
+        let hero_card = spell_target.j === undefined ? null : get(game_state, spell_target.t, spell_target.j), mine = spell_target.t === player_index, pending_attack = attackEvent(game_state), player = game_state.p[player_index], opponent = game_state.p[1 - player_index];
+        switch (card_key) {
+            case 'Afreet':
+                if (!live(hero_card) || hero_card.protect)
+                    return -10;
+                return (mine ? -10 : 1) * (mine ? 1 : 3.2 + 6 * (hero_card.lp.length === 1) + .5 * gear(hero_card).length + 1 * (hero_card.n === 'Yosele' || hero_card.n === 'Chiharu'));
+            case 'Yosele':
+                if (!mine || !live(hero_card) || hero_card.protect)
+                    return -5;
+                return pendingDamage(game_state, player_index, spell_target.j) ? (hero_card.lp.length === 1 ? 10 : 4.1) : ['Afreet', 'Joggur'].includes(game_state.stack.at(-1)?.k) && game_state.stack.at(-1).target.t === player_index && game_state.stack.at(-1).target.j === spell_target.j ? 9 : hero_card.lp.length === 1 && game_state.turn === player_index ? 1.3 : -.5;
+            case 'Chiharu': return (player.deck.length ? 2.5 : 0) + (spell_target.graveOwner !== player_index ? (CARD_DATA[spell_target.card]?.type === 'hero' ? 1.2 : 0.5) + (spell_target.card === 'Aetrus' ? 1 : 0) : -.8);
+            case 'Drake': {
+                let gear_card = hero_card?.e.find(gear_card => gear_card.id === spell_target.g);
+                return gear_card && !mine ? knownGear(gear_card) + .5 + (gear_card.k === 'Shield' && pending_attack ? 2 : 0) : -3;
+            }
+            case 'Raine': return cardValue(game_state, player_index, spell_target.take) - .3;
+            case 'Aetrus': return eventThreat(game_state, player_index) + .5;
+            case 'Joggur':
+                if (mine || !live(hero_card) || hero_card.protect)
+                    return -10;
+                return 3.5 + 6 * (hero_card.lp.length === 1) + .7 * (stat(hero_card)[1] >= 4) - (spell_target.weaponCost ? cardValue(game_state, player_index, spell_target.weaponCost) * .65 : (get(game_state, player_index, spell_target.weaponSlot)?.w?.tap ? 1.0 : 3.2));
+            case 'Vassago':
+                if (mine || !live(hero_card))
+                    return -4;
+                if (pending_attack) {
+                    let at = stat(get(game_state, pending_attack.i, pending_attack.j))[0] + (pending_attack.drake ? 2 : 0), df = stat(get(game_state, 1 - pending_attack.i, pending_attack.t))[1] + (pending_attack.aetrus ? 2 : 0);
+                    if (pending_attack.i !== player_index && pending_attack.j === spell_target.j && at > df && at - 1 <= df)
+                        return get(game_state, player_index, pending_attack.t).lp.length === 1 ? 9 : 4.6;
+                    if (pending_attack.i === player_index && pending_attack.t === spell_target.j && at === df)
+                        return hero_card.lp.length === 1 ? 9 : 4.6;
+                }
+                return game_state.turn === player_index && slots(game_state, player_index).some(slot_index => stat(get(game_state, player_index, slot_index))[0] === stat(hero_card)[1]) ? 3.2 : -1;
+            case 'Yue': return 8 + 1.2 * (6 - stat(hero_card)[0]) - sum(gear(hero_card).map(knownGear)) * .5 - (hero_card.n === 'Yosele' || hero_card.n === 'Chiharu' ? 2.5 : 0);
+        }
+        return -2;
+    }
+    function score(game_state, player_index, action, difficulty) {
+        let player = game_state.p[player_index], hero_card = get(game_state, player_index, action.j), pending_attack = attackEvent(game_state), opponent_slots = 1 - player_index, hard = difficulty === 'hard';
+        switch (action.type) {
+            case 'pass':
+            case 'end': return 0;
+            case 'life': {
+                let card_key = get(game_state, player_index, game_state.choice.j).lp[action.index];
+                return card_key ? cardValue(game_state, player_index, card_key) : 2.8;
+            }
+            case 'visionLife': return !get(game_state, action.t, action.j).known?.[action.index] && action.t === player_index && game_state.p[player_index].hand.length >= 4 ? 1.2 : -1;
+            case 'allow': return 0;
+            case 'deny': return 5 + (game_state.choice?.i !== player_index ? 1 : -5);
+            case 'knife': return 4 + 4 * (get(game_state, game_state.choice.attacker.i, game_state.choice.attacker.j).lp.length === 1);
+            case 'discard':
+            case 'fillLP': return 10 - cardValue(game_state, player_index, action.k);
+            case 'fatigue': return 3 + get(game_state, player_index, action.j).lp.length - 2 * (get(game_state, player_index, action.j).lp.length === 1) - .3 * slotValue(game_state, player_index, get(game_state, player_index, action.j));
+            case 'upkeepGear': {
+                let gear_card = gear(get(game_state, player_index, game_state.choice.j)).find(entry => entry.id === action.g);
+                return 4 - knownGear(gear_card) + 3 * (get(game_state, player_index, game_state.choice.j).lp.length === 1);
+            }
+            case 'upkeepLP': {
+                let hero_card = get(game_state, player_index, game_state.choice.j);
+                return hero_card.lp.length === 1 ? -6 : hero_card.lp.length === 2 ? 1 : 3;
+            }
+            case 'revive': return 10 + .7 * gear(hero_card).length + 1.5 * (hero_card.n === 'Yosele' || hero_card.n === 'Chiharu') - 1 * (hero_card.n === 'Afreet' && game_state.endRequested && !game_state.upkeepPaid);
+            case 'fill': return 9 + action.n * 1.5 - .6 * cardValue(game_state, player_index, action.k);
+            case 'drop': return -2;
+            case 'swap': {
+                let temp = { ...hero_card, n: action.k }, cost = cardValue(game_state, player_index, action.cost), delta = slotValue(game_state, player_index, temp) - slotValue(game_state, player_index, hero_card);
+                if (hero_card.n === 'Afreet' && hero_card.lp.length === 1 && !gear(hero_card).length)
+                    delta += 2.2;
+                return delta - .7 * cost - 1.2 + (hard ? .3 : 0);
+            }
+            case 'equip': {
+                let old = stat(hero_card), temp = ENGINE.copy(hero_card);
+                let gear_card = {
+                    id: -1, k: action.k, tap: false, hidden: false
+                };
+                if (CARD_DATA[action.k].type === 'weapon')
+                    temp.w = gear_card;
+                else
+                    temp.e.push(gear_card);
+                let next = stat(temp), mind = Math.min(...ENGINE.targets(game_state, player_index).map(slot_index => stat(get(game_state, opponent_slots, slot_index))[1]), 99);
+                let val = 1.4 * (next[0] - old[0]) + 1.05 * (next[1] - old[1]) + 2 * (old[0] <= mind && next[0] > mind) + .9 * (old[1] < threat(game_state, opponent_slots) && next[1] >= threat(game_state, opponent_slots));
+                if (CARD_DATA[action.k].type === 'weapon')
+                    val += (!hero_card.w ? 2.8 : -1) + 1.2 * (hero_card.n === 'Joggur');
+                if (action.k === 'Locket')
+                    val += hero_card.lp.length < 3 && player.deck.length ? 4.4 + 1.8 * (hero_card.n === 'Afreet') + 1 * (hero_card.lp.length === 1) : -8;
+                if (action.k === 'Shield')
+                    val += hero_card.n === 'Yosele' ? 1.8 : 0;
+                if (action.k === 'Battery')
+                    val += 1.3;
+                if (action.k === 'Core')
+                    val += 1.8;
+                if (action.k === 'Vision')
+                    val += ['Air', 'Celestial', 'Shadow'].includes(CARD_DATA[hero_card.n].element) ? 2.2 : -1.5;
+                val -= .8;
+                if (action.hidden)
+                    val += action.k === 'Shield' ? .55 : -.3;
+                return val;
+            }
+            case 'attack': {
+                let defender = get(game_state, opponent_slots, action.t), [at] = stat(hero_card), [, df] = stat(defender), dr = ready(game_state, player_index, 'Drake'), ae = ready(game_state, opponent_slots, 'Aetrus'), possible = at + (dr !== undefined && (action.weapon || dr !== action.j) ? 2 : 0) + (player.hand.includes('Vassago') && !ENGINE.has(game_state, player_index, 'Vassago') ? 1 : 0);
+                let score = 0;
+                if (action.g !== undefined) {
+                    let gear_card = ENGINE.activeGear(defender).find(gear_card => gear_card.id === action.g);
+                    score = knownGear(gear_card) + .7 * (gear_card?.k === 'Shield') + .35 * !!action.weapon;
+                }
+                else if (defender.protect)
+                    score = 1.25 + (action.weapon ? 1.1 : -1);
+                else if (at > df) {
+                    score = 4.5 + 5.1 * (defender.lp.length === 1) + .55 * gear(defender).length + 1 * (defender.n === 'Yosele' || defender.n === 'Chiharu');
+                    if (ae !== undefined && at <= df + 2)
+                        score -= hard ? 2 : 1;
+                    if (defender.e.some(gear_card => gear_card.hidden) && at <= df + 2)
+                        score -= 1.2;
+                }
+                else if (possible > df) {
+                    score = 1.8 + 4 * (defender.lp.length === 1) - 1.5 * (ae !== undefined && possible <= df + 2);
+                }
+                else
+                    return -5;
+                if (hero_card.n === 'Afreet' && !hero_card.afreetHit && action.g === undefined && !defender.protect)
+                    score += 2.8 + (hero_card.lp.length === 1 ? 1.4 : 0);
+                score += action.weapon ? 3.6 : 0;
+                score -= !action.weapon && ['Yosele', 'Chiharu', 'Raine', 'Aetrus', 'Vassago', 'Drake'].includes(hero_card.n) ? 1.9 : 0;
+                score -= !action.weapon && slots(game_state, player_index).some(slot_index => {
+                    let entry = get(game_state, player_index, slot_index);
+                    return !entry.tap && !entry.stopped && entry.w && !entry.w.tap;
+                }) ? 2 : 0;
+                return score;
+            }
+            case 'heal': {
+                let defender = get(game_state, player_index, action.t), urgent = pendingDamage(game_state, player_index, action.t), lp = defender.lp.length, cost = action.cost ? cardValue(game_state, player_index, action.cost) : 0;
+                let value = 3 + 2.5 * (lp === 1) + .55 * gear(defender).length + .6 * (defender.n === 'Yosele') + .6 * (defender.n === 'Afreet' && lp === 1) + 4 * (urgent && lp === 1) - .8 * (threat(game_state, opponent_slots) <= stat(defender)[1] && lp === 2);
+                if (game_state.turn !== player_index && !urgent)
+                    value -= 1.4;
+                if (game_state.turn === player_index && hero_card.w && !hero_card.w.tap)
+                    value -= 1.5;
+                if (hero_card.n === 'Chiharu')
+                    value -= .9 * cost + 1.4 + (player.hand.length === 1 ? .8 : 0);
+                if (player.deck.length < 4)
+                    value -= 1.5;
+                return value;
+            }
+            case 'boost': {
+                let e = game_state.stack.find(entry => entry.id === action.event), defender = get(game_state, opponent_slots, e.t), entry = get(game_state, player_index, e.j), at = stat(entry)[0], df = stat(defender)[1] + (e.aetrus ? 2 : 0);
+                return e.g !== undefined || defender.protect ? -4 : at <= df && at + 2 > df ? 8 + 4 * (defender.lp.length === 1) + 2 * (entry.n === 'Afreet' && !entry.afreetHit) : at > df && at <= df + 2 && ready(game_state, opponent_slots, 'Aetrus') !== undefined ? 2.4 : -3;
+            }
+            case 'guard': {
+                let e = game_state.stack.find(entry => entry.id === action.event), defender = get(game_state, player_index, e.t), entry = get(game_state, opponent_slots, e.j), at = stat(entry)[0] + (e.drake ? 2 : 0), df = stat(defender)[1];
+                return e.g !== undefined || defender.protect ? -3 : at > df && at <= df + 2 ? 9 + 5 * (defender.lp.length === 1) : -4;
+            }
+            case 'reveal': {
+                let gear_card = hero_card.e.find(entry => entry.id === action.g), temp = ENGINE.copy(hero_card);
+                temp.e.find(entry => entry.id === action.g).hidden = false;
+                let defense = stat(temp)[1] - stat(hero_card)[1], at = stat(temp)[0] - stat(hero_card)[0];
+                if (pending_attack && pending_attack.i !== player_index && pending_attack.t === action.j && defense && pendingDamage(game_state, player_index, action.j) && stat(get(game_state, opponent_slots, pending_attack.j))[0] + (pending_attack.drake ? 2 : 0) <= stat(temp)[1] + (pending_attack.aetrus ? 2 : 0))
+                    return 12;
+                if (pending_attack && pending_attack.i === player_index && pending_attack.j === action.j && at && stat(hero_card)[0] + (pending_attack.drake ? 2 : 0) <= stat(get(game_state, opponent_slots, pending_attack.t))[1] + (pending_attack.aetrus ? 2 : 0) && stat(temp)[0] + (pending_attack.drake ? 2 : 0) > stat(get(game_state, opponent_slots, pending_attack.t))[1] + (pending_attack.aetrus ? 2 : 0))
+                    return 10;
+                return game_state.turn === player_index && action.k !== 'Shield' ? 1.6 + .4 * at : action.k === 'Battery' && pending_attack && pending_attack.i !== player_index ? 3.1 : -1;
+            }
+            case 'core': {
+                if (action.t === player_index)
+                    return -5;
+                let gear_card = gear(get(game_state, action.t, action.z)).find(gear_card => gear_card.id === action.q);
+                return knownGear(gear_card) - 2.4 + (gear_card.k === 'Shield' ? 1.6 : 0) + (pending_attack && pending_attack.i !== player_index && pending_attack.j === action.z ? 2 : 0) - (.9 * (CARD_DATA[hero_card.n].element === 'Fire' || CARD_DATA[hero_card.n].element === 'Earth'));
+            }
+            case 'battery': {
+                let defender = get(game_state, opponent_slots, action.z);
+                if (game_state.turn === player_index)
+                    return -3;
+                return pending_attack && pending_attack.i === opponent_slots && pending_attack.j === action.z && (pendingDamage(game_state, player_index, pending_attack.t) || pending_attack.g !== undefined) ? 7 + 5 * (get(game_state, player_index, pending_attack.t).lp.length === 1) : !pending_attack && defender.w && !defender.w.tap && stat(defender)[0] > Math.min(...slots(game_state, player_index).map(slot_index => stat(get(game_state, player_index, slot_index))[1]), 99) ? 1.6 : -2;
+            }
+            case 'spell':
+            case 'copy': {
+                let v = spellScore(game_state, player_index, action.k, action.target);
+                if (action.type === 'copy')
+                    v -= action.g ? 1.2 : .6 * cardValue(game_state, player_index, action.cost) + 1.2;
+                else
+                    v -= .9;
+                if (action.k === 'Afreet' && action.target.t !== player_index && get(game_state, opponent_slots, action.target.j).lp.length === 1)
+                    v += 2.2;
+                return v;
+            }
+            default: return -10;
+        }
+    }
+    function choose(view, legal, difficulty = 'hard', random = Math.random) {
+        if (!legal.length)
+            return null;
+        let player_index = view.priority;
+        if (legal.length === 1)
+            return legal[0];
+        if (difficulty === 'easy') {
+            let simple = legal.filter(action => ['revive', 'equip', 'attack', 'heal', 'boost', 'guard', 'end', 'pass', 'upkeepGear', 'upkeepLP', 'life', 'deny', 'allow', 'discard', 'fill', 'fillLP', 'fatigue', 'knife', 'spell'].includes(action.type));
+            if (simple.length)
+                legal = simple;
+        }
+        let jitter = difficulty === 'hard' ? .12 : difficulty === 'normal' ? .9 : 3.1;
+        let best = null, bestV = -Infinity;
+        for (let entry_list of legal) {
+            let v = score(view, player_index, entry_list, difficulty) + random() * jitter;
+            if (v > bestV) {
+                bestV = v;
+                best = entry_list;
+            }
+        }
+        return best;
+    }
+    global.TH_AI = { choose, score, cardValue };
 })(globalThis);
