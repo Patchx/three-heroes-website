@@ -359,25 +359,11 @@
                         add(slot_index, 1 - player_index);
                 break;
             case 'Afreet':
-                for (let target_player_index of [player_index, 1 - player_index])
-                    for (let slot_index of slots(game_state, target_player_index))
-                        if (stats(get(game_state, target_player_index, slot_index))[1] <= 3)
-                            add(slot_index, target_player_index);
-                break;
             case 'Vassago':
-                for (let slot_index of own_slots)
-                    add(slot_index, player_index);
-                for (let slot_index of opponent_slots)
-                    add(slot_index, 1 - player_index);
-                break;
             case 'Joggur':
                 for (let target_player_index of [player_index, 1 - player_index])
-                    for (let slot_index of slots(game_state, target_player_index)) {
-                        for (let cost of uniq(player.hand.filter(isWeapon)))
-                            add(slot_index, target_player_index, { weaponCost: cost });
-                        for (let weapon_slot_index of slots(game_state, player_index, banish_card => !!banish_card && !!banish_card.w))
-                            add(slot_index, target_player_index, { weaponSlot: weapon_slot_index, weaponId: get(game_state, player_index, weapon_slot_index).w.id });
-                    }
+                    for (let slot_index of slots(game_state, target_player_index))
+                        add(slot_index, target_player_index);
                 break;
             case 'Chiharu':
                 for (let target_player_index of [player_index, 1 - player_index])
@@ -419,7 +405,7 @@
         if (card_key === 'Chiharu')
             return `banish ${spell_target.card} from ${who(spell_target.graveOwner)} graveyard and draw`;
         if (card_key === 'Joggur')
-            return spell_target.weaponCost ? `discard ${spell_target.weaponCost}` : `destroy weapon in your slot ${spell_target.weaponSlot + 1}`;
+            return '+2 ATK this turn';
         return '';
     }
     function actions(game_state) {
@@ -565,8 +551,7 @@
                     for (let spell_target of spellTargets(game_state, player_index, card_key)) {
                         if (hero_card.n === 'Vassago' && player.hand.length)
                             for (let cost of uniq(player.hand))
-                                if (cost !== spell_target.weaponCost || player.hand.filter(entry => entry === cost).length > 1)
-                                    add('copy', `Vassago copies ${card_key}${labelTarget(spell_target)} ${spellLabel(card_key, spell_target)} (discard ${cost})`, {
+                                add('copy', `Vassago copies ${card_key}${labelTarget(spell_target)} ${spellLabel(card_key, spell_target)} (discard ${cost})`, {
                                         j: slot_index,
                                         k: card_key,
                                         cost, target: spell_target
@@ -670,13 +655,8 @@
                         break;
                     case 'Joggur':
                         if (live(target_hero)) {
-                            if (spell_target.weaponCost && player.hand.includes(spell_target.weaponCost)) {
-                                remove(player.hand, spell_target.weaponCost);
-                                player.grave.push(spell_target.weaponCost);
-                                pending_event.paid = true;
-                            }
-                            else if (spell_target.weaponId !== undefined && get(game_state, pending_event.i, spell_target.weaponSlot)?.w?.id === spell_target.weaponId)
-                                pending_event.paid = destroy(game_state, pending_event.i, spell_target.weaponSlot, spell_target.weaponId);
+                            target_hero.buff += 2;
+                            log(game_state, `${target_hero.n} gains +2 ATK this turn.`);
                         }
                         break;
                     case 'Vassago':
@@ -711,7 +691,7 @@
             if (!moved)
                 (pending_event.source === 'grave' ? player.ban : player.grave).push(pending_event.k);
             log(game_state, `${pending_event.k} spell ${success ? 'resolves' : 'negated'}.`);
-            if (success && live(target_hero) && ((pending_event.k === 'Afreet' && stats(target_hero)[1] <= 3) || (pending_event.k === 'Joggur' && pending_event.paid))) {
+            if (success && live(target_hero) && pending_event.k === 'Afreet') {
                 lose(game_state, spell_target.t, spell_target.j, pending_event.k + ' spell');
                 return;
             }

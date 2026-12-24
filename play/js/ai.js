@@ -80,6 +80,28 @@
         let entry_list = get(game_state, e.i, e.j), hero_card = get(game_state, player_index, slot_index);
         return live(entry_list) && live(hero_card) && !entry_list.stopped && !hero_card.protect && e.g === undefined && stat(entry_list)[0] + (e.drake ? 2 : 0) > stat(hero_card)[1] + (e.aetrus ? 2 : 0);
     }
+    // Value a temporary attack boost only when it can help deal combat damage.
+    function attackBuffValue(game_state, target, target_slot) {
+        const attacker = get(game_state, target, target_slot);
+        if (!live(attacker) || attacker.stopped || game_state.turn !== target)
+            return 0;
+        const pending = attackEvent(game_state);
+        const valueAgainst = (defender, at, df) => {
+            if (!live(defender) || defender.protect || at > df || at + 2 <= df)
+                return 0;
+            return 5.5 + 5 * (defender.lp.length === 1) + 2 * (attacker.n === 'Afreet' && !attacker.afreetHit);
+        };
+        if (pending && pending.i === target && pending.j === target_slot && pending.g === undefined) {
+            const defender = get(game_state, 1 - target, pending.t);
+            return valueAgainst(defender, stat(attacker)[0] + (pending.drake ? 2 : 0), stat(defender)[1] + (pending.aetrus ? 2 : 0));
+        }
+        if (attacker.tap || game_state.endRequested || game_state.turnNo <= 1)
+            return 0;
+        return max(ENGINE.targets(game_state, target).map(slot => {
+            const defender = get(game_state, 1 - target, slot);
+            return valueAgainst(defender, stat(attacker)[0], stat(defender)[1]);
+        }));
+    }
     function eventThreat(game_state, player_index) {
         let pending_event = game_state.stack.at(-1);
         if (!pending_event || pending_event.i === player_index || pending_event.canceled)
@@ -90,7 +112,7 @@
         switch (pending_event.k) {
             case 'Afreet': return spell_target.t === player_index && live(hero_card) && !hero_card.protect ? (hero_card.lp.length === 1 ? 12 : 5) : 0;
             case 'Yosele': return spell_target.t !== player_index ? 3.2 : 0;
-            case 'Joggur': return spell_target.t === player_index && live(hero_card) && !hero_card.protect ? (hero_card.lp.length === 1 ? 12 : 5) : 0;
+            case 'Joggur': return spell_target.t !== player_index ? attackBuffValue(game_state, spell_target.t, spell_target.j) : 0;
             case 'Vassago': return spell_target.t === player_index ? attackEvent(game_state) ? 5 : 2 : 0;
             case 'Drake': return spell_target.t === player_index ? 4 : 0;
             case 'Aetrus': {
@@ -113,7 +135,7 @@
             case 'Yosele':
                 if (!mine || !live(hero_card) || hero_card.protect)
                     return -5;
-                return pendingDamage(game_state, player_index, spell_target.j) ? (hero_card.lp.length === 1 ? 10 : 4.1) : ['Afreet', 'Joggur'].includes(game_state.stack.at(-1)?.k) && game_state.stack.at(-1).target.t === player_index && game_state.stack.at(-1).target.j === spell_target.j ? 9 : hero_card.lp.length === 1 && game_state.turn === player_index ? 1.3 : -.5;
+                return pendingDamage(game_state, player_index, spell_target.j) ? (hero_card.lp.length === 1 ? 10 : 4.1) : game_state.stack.at(-1)?.k === 'Afreet' && !game_state.stack.at(-1).canceled && game_state.stack.at(-1).target.t === player_index && game_state.stack.at(-1).target.j === spell_target.j ? 9 : hero_card.lp.length === 1 && game_state.turn === player_index ? 1.3 : -.5;
             case 'Chiharu': return (player.deck.length ? 2.5 : 0) + (spell_target.graveOwner !== player_index ? (CARD_DATA[spell_target.card]?.type === 'hero' ? 1.2 : 0.5) + (spell_target.card === 'Aetrus' ? 1 : 0) : -.8);
             case 'Drake': {
                 let gear_card = hero_card?.e.find(gear_card => gear_card.id === spell_target.g);
@@ -122,9 +144,9 @@
             case 'Raine': return cardValue(game_state, player_index, spell_target.take) - .3;
             case 'Aetrus': return eventThreat(game_state, player_index) + .5;
             case 'Joggur':
-                if (mine || !live(hero_card) || hero_card.protect)
+                if (!mine || !live(hero_card))
                     return -10;
-                return 3.5 + 6 * (hero_card.lp.length === 1) + .7 * (stat(hero_card)[1] >= 4) - (spell_target.weaponCost ? cardValue(game_state, player_index, spell_target.weaponCost) * .65 : (get(game_state, player_index, spell_target.weaponSlot)?.w?.tap ? 1.0 : 3.2));
+                return attackBuffValue(game_state, player_index, spell_target.j) || -3;
             case 'Vassago':
                 if (mine || !live(hero_card))
                     return -4;
