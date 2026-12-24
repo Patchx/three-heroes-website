@@ -18,7 +18,7 @@ globalThis.TH_CARDS = {
         "element": "Fire",
         "atk": 4,
         "def": 1,
-        "spell": "Deal 1 damage to target hero with 3 or less defense, ignoring defense.",
+        "spell": "Deal 1 damage to target hero, ignoring defense.",
         "field": "At the end of your turn, if this hero did not deal combat damage this turn, destroy a weapon or equipment attached to this hero or this hero takes 1 damage, ignoring defense."
     },
     "Chiharu": {
@@ -62,7 +62,7 @@ globalThis.TH_CARDS = {
         "element": "Ice",
         "atk": 3,
         "def": 2,
-        "spell": "Discard a weapon from your hand or destroy one of your equipped weapons to deal 1 damage to target hero, ignoring defense.",
+        "spell": "add +2 attack to target hero this turn.",
         "field": "When this card or its weapon taps to attack, you may instead destroy a face up weapon or equipment on the defending hero."
     },
     "Aetrus": {
