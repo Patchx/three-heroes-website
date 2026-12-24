@@ -46,27 +46,59 @@ test('Vision reveals a life card publicly without moving it', () => {
     assert(s.p[0].grave.includes('Vision'));
     for (const i of [0, 1]) assert.deepEqual(T.view(s, i).p[1].h[0].lp, [null, before[1], null]);
 });
-test('Joggur sacrifices a weapon from hand and bypasses defense', () => {
+test('Joggur gives +2 ATK without a weapon cost, and expires next turn', () => {
     const s = setup([['Drake','Raine','Chiharu'],['Yosele','Aetrus','Vassago']]);
     hand(s, 0, 'Joggur'); hand(s, 0, 'Sword');
-    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 1 && a.target.j === 0 && a.target.weaponCost === 'Sword');
-    passes(s); assert(s.p[0].grave.includes('Sword')); assert.equal(s.choice.kind, 'life'); payLoss(s);
-    assert.equal(s.p[1].h[0].lp.length, 2);
+    const before = T.stats(s.p[0].h[0]);
+    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 0 && a.target.j === 0);
+    passes(s);
+    assert.deepEqual(T.stats(s.p[0].h[0]), [before[0] + 2, before[1]]);
+    assert(s.p[0].hand.includes('Sword'));
+    assert(s.p[0].grave.includes('Joggur'));
+    assert.equal(s.p[1].h[0].lp.length, 3);
+    act(s, 'end'); passes(s);
+    assert.equal(s.turn, 1);
+    assert.deepEqual(T.stats(s.p[0].h[0]), before);
 });
-test('Joggur sacrifices an equipped weapon', () => {
+test('Joggur can target an opponent and leaves equipment and LP intact', () => {
     const s = setup([['Drake','Raine','Chiharu'],['Yosele','Aetrus','Vassago']]);
     equip(s, 0, 0, 'Sword'); hand(s, 0, 'Joggur');
-    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 1 && a.target.j === 0 && a.target.weaponSlot === 0);
-    passes(s); assert.equal(s.p[0].h[0].w, null); assert(s.p[0].grave.includes('Sword')); payLoss(s);
+    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 1 && a.target.j === 0);
+    passes(s);
+    assert.equal(s.p[0].h[0].w.k, 'Sword');
+    assert.deepEqual(T.stats(s.p[1].h[0]), [3,3]);
+    assert.equal(s.p[1].h[0].lp.length, 3);
 });
-test('Afreet cannot target 4 DEF and can target 3 DEF', () => {
+test('Joggur can turn a blocked attack into damage during its response window', () => {
+    const s = setup([['Drake','Raine','Chiharu'],['Yosele','Aetrus','Vassago']]);
+    hand(s, 0, 'Joggur'); attack(s, 0, 0);
+    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 0 && a.target.j === 0);
+    passes(s); passes(s); assert.equal(s.choice.kind, 'life'); payLoss(s);
+    assert.equal(s.p[1].h[0].lp.length, 2);
+});
+test('Afreet targets and damages a hero with 4 DEF', () => {
     const s = setup([['Drake','Joggur','Raine'],['Yosele','Aetrus','Vassago']]);
     hand(s, 0, 'Afreet');
     hand(s, 1, 'Sword'); s.p[1].hand.splice(s.p[1].hand.indexOf('Sword'), 1); s.p[1].h[0].w = {id:++s.uid,k:'Sword',tap:false,hidden:false};
     assert.equal(T.stats(s.p[1].h[0])[1], 4);
-    assert(!T.actions(s).some(a => a.k === 'Afreet' && a.target?.t === 1 && a.target?.j === 0));
-    s.p[1].h[0].nerf = 1;
-    assert(T.actions(s).some(a => a.k === 'Afreet' && a.target?.t === 1 && a.target?.j === 0));
-    T.audit(s);
+    act(s, 'spell', a => a.k === 'Afreet' && a.target.t === 1 && a.target.j === 0);
+    passes(s); assert.equal(s.choice.kind, 'life'); payLoss(s);
+    assert.equal(s.p[1].h[0].lp.length, 2);
+});
+test('Aetrus can negate Joggur without applying the attack buff', () => {
+    const s = setup([['Drake','Raine','Chiharu'],['Yosele','Afreet','Vassago']]);
+    hand(s, 0, 'Joggur'); hand(s, 1, 'Aetrus');
+    act(s, 'spell', a => a.k === 'Joggur' && a.target.t === 0 && a.target.j === 0);
+    act(s, 'spell', a => a.k === 'Aetrus'); passes(s); passes(s);
+    assert.equal(s.p[0].h[0].buff, 0);
+});
+test('AI values Joggur for an allied attack, not direct enemy damage', () => {
+    const s = setup([['Drake','Raine','Chiharu'],['Yosele','Aetrus','Vassago']]);
+    hand(s, 0, 'Joggur'); attack(s, 0, 0);
+    const actions = T.actions(s).filter(a => a.k === 'Joggur');
+    const ally = actions.find(a => a.target.t === 0 && a.target.j === 0);
+    const enemy = actions.find(a => a.target.t === 1 && a.target.j === 0);
+    assert(A.score(T.view(s,0),0,ally,'hard') > 0);
+    assert(A.score(T.view(s,0),0,enemy,'hard') < 0);
 });
 console.log(`${tests.length} total regression tests passed.`);
